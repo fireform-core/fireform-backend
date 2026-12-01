@@ -123,7 +123,7 @@ def create_review_pdf(case_name, input_pdf, output_pdf, actual, comparison):
 
     output_path = Path(output_pdf)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    document.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+    document.compress_identical_objects()
     document.write(output_path)
     document.close()
     return len(marked), sorted(set(failures) - marked)

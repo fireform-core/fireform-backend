@@ -21,6 +21,7 @@ from app.models import (  # noqa: F401 — registers tables
     Form,
     FormSubmission,
     Incident,
+    IncidentEmbedding,
     Input,
     Job,
     Report,

@@ -1,0 +1,97 @@
+
+generate_embedding:
+  post:
+    operationId: generateIncidentEmbedding
+    summary: Generate or update an incident embedding
+    description: |
+      Generates a semantic embedding for a completed incident using the
+      configured Ollama embedding model. Existing embeddings are updated
+      rather than duplicated.
+    tags:
+      - incident similarity
+    parameters:
+      - name: incident_id
+        in: path
+        required: true
+        description: Unique identifier of the incident
+        schema:
+          type: string
+          format: uuid
+    responses:
+      "200":
+        description: Incident embedding successfully generated or updated
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/incident_similarity.yaml#/IncidentEmbeddingResponse"
+      "404":
+        description: Incident not found
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+      "409":
+        description: Incident extraction is not completed
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+      "422":
+        description: Incident has no usable text for embedding
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+      "502":
+        description: Embedding provider returned an error
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+      "503":
+        description: Embedding provider unavailable
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+
+search_similar:
+  post:
+    operationId: searchSimilarIncidents
+    summary: Search for semantically similar incidents
+    description: |
+      Searches indexed historical incidents using semantic similarity.
+      Results are ranked by cosine similarity and limited by the request.
+    tags:
+      - incident similarity
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "../schemas/incident_similarity.yaml#/SimilarIncidentSearchRequest"
+    responses:
+      "200":
+        description: Similar incidents successfully retrieved
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/incident_similarity.yaml#/SimilarIncidentSearchResponse"
+      "422":
+        description: Invalid search request
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+      "502":
+        description: Embedding provider returned an error
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+      "503":
+        description: Embedding provider unavailable
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"

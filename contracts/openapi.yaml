@@ -33,6 +33,8 @@ tags:
     description: Profile of the person filling forms
   - name: reporting
     description: Periodic aggregate report generation and statistics
+  - name: incident similarity
+    description: Generate incident embeddings and search historical incidents by semantic similarity
 
 paths:
   # ── Layer 1: Input ──────────────────────────────────────────────
@@ -120,6 +122,12 @@ paths:
     $ref: "path/profiles.yaml#/profiles"
   /api/v1/profiles/{profile_id}:
     $ref: "path/profiles.yaml#/profile_by_id"
+
+  # ── Incident Similarity ─────────────────────────────────────────
+  /api/v1/incidents/{incident_id}/embedding:
+    $ref: "path/incident_similarity.yaml#/generate_embedding"
+  /api/v1/incidents/search-similar:
+    $ref: "path/incident_similarity.yaml#/search_similar"
 
 components:
   securitySchemes:

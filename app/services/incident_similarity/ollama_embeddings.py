@@ -1,4 +1,3 @@
-
 """Local incident embeddings using Ollama's native embedding API."""
 
 import math
@@ -43,9 +42,7 @@ class OllamaEmbeddingProvider:
                 f"Ollama at {self.host} timed out while generating embeddings."
             ) from exc
         except requests.RequestException as exc:
-            raise LLMUnavailableError(
-                f"Could not reach Ollama at {self.host}: {exc}"
-            ) from exc
+            raise LLMUnavailableError(f"Could not reach Ollama at {self.host}: {exc}") from exc
 
         if response.status_code == 404:
             raise LLMModelNotFoundError(
@@ -54,9 +51,7 @@ class OllamaEmbeddingProvider:
             )
 
         if response.status_code >= 500:
-            raise LLMUnavailableError(
-                f"Ollama embedding server error {response.status_code}."
-            )
+            raise LLMUnavailableError(f"Ollama embedding server error {response.status_code}.")
 
         if response.status_code >= 400:
             raise LLMResponseError(
@@ -66,9 +61,7 @@ class OllamaEmbeddingProvider:
         try:
             body = response.json()
         except (ValueError, AttributeError) as exc:
-            raise LLMResponseError(
-                "Ollama returned an invalid JSON embedding response."
-            ) from exc
+            raise LLMResponseError("Ollama returned an invalid JSON embedding response.") from exc
 
         embeddings = body.get("embeddings") if isinstance(body, dict) else None
 
@@ -88,8 +81,6 @@ class OllamaEmbeddingProvider:
             or not math.isfinite(value)
             for value in vector
         ):
-            raise LLMResponseError(
-                "Ollama returned non-numeric or non-finite embedding values."
-            )
+            raise LLMResponseError("Ollama returned non-numeric or non-finite embedding values.")
 
         return [float(value) for value in vector]

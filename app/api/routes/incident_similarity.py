@@ -1,4 +1,3 @@
-
 """API endpoints for incident similarity search."""
 
 from uuid import UUID
@@ -14,7 +13,6 @@ from app.api.schemas.incident_similarity import (
     SimilarIncidentResult,
 )
 from app.core.config import INCIDENT_EMBEDDING_MODEL
-from app.core.errors.base import AppError
 from app.services.incident_similarity.ollama_embeddings import (
     OllamaEmbeddingProvider,
 )
@@ -31,9 +29,7 @@ def get_embedding_provider():
     ollama = settings.providers.get(LLMProvider.ollama)
 
     if ollama is None or not INCIDENT_EMBEDDING_MODEL:
-        raise LLMNotAvailableError(
-            "Ollama incident embedding model is not configured."
-        )
+        raise LLMNotAvailableError("Ollama incident embedding model is not configured.")
 
     return OllamaEmbeddingProvider(
         host=ollama.base_url,
@@ -82,21 +78,21 @@ def search_similar_incidents(
     # The service currently returns embedding records. Incident details
     # will be joined into the results in the next integration change.
     formatted_results = [
-    SimilarIncidentResult(
-        incident_id=candidate.incident.incident_id,
-        incident_number=candidate.incident.incident_number,
-        incident_name=candidate.incident.incident_name,
-        incident_type=candidate.incident.incident_type,
-        incident_date=candidate.incident.incident_date,
-        tags=candidate.incident.tags,
-        notes=candidate.incident.notes,
-        similarity_score=score,
-    )
-    for candidate, score in results
-]
+        SimilarIncidentResult(
+            incident_id=candidate.incident.incident_id,
+            incident_number=candidate.incident.incident_number,
+            incident_name=candidate.incident.incident_name,
+            incident_type=candidate.incident.incident_type,
+            incident_date=candidate.incident.incident_date,
+            tags=candidate.incident.tags,
+            notes=candidate.incident.notes,
+            similarity_score=score,
+        )
+        for candidate, score in results
+    ]
 
     return SimilarIncidentSearchResponse(
         query_text=body.query_text,
         results=formatted_results,
         total=len(formatted_results),
-)
+    )

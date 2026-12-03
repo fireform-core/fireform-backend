@@ -1,4 +1,3 @@
-
 """Prepare incident data as text for semantic embedding."""
 
 from datetime import date
@@ -25,9 +24,7 @@ def prepare_incident_text(
 
         elif isinstance(value, (list, tuple)):
             cleaned_items = [
-                str(item).strip()
-                for item in value
-                if item is not None and str(item).strip()
+                str(item).strip() for item in value if item is not None and str(item).strip()
             ]
             if cleaned_items:
                 sections.append(f"{label}: {', '.join(cleaned_items)}")

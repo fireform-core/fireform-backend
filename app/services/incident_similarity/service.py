@@ -7,9 +7,7 @@ from sqlmodel import Session
 from app.api.schemas.enums import ExtractionStatus
 from app.core.errors.base import AppError
 from app.db.repositories import (
-    get_incident_embedding,
     get_incident_with_context,
-    list_incident_embeddings,
     save_incident_embedding,
 )
 from app.models import IncidentEmbedding
@@ -29,6 +27,7 @@ from app.models import Incident
 class IncidentSearchCandidate:
     embedding: list[float]
     incident: Incident
+
 
 class IncidentSimilarityService:
     """Generate incident embeddings and search similar historical incidents."""
@@ -115,16 +114,12 @@ class IncidentSimilarityService:
 
         candidates = []
         for embedding, incident in records:
-            if (
-                embedding.model_name != self.embedding_provider.model
-                or len(embedding.embedding) != len(query_embedding)
-            ):
+            if embedding.model_name != self.embedding_provider.model or len(
+                embedding.embedding
+            ) != len(query_embedding):
                 continue
 
-            if (
-                exclude_incident_id is not None
-                and incident.incident_id == exclude_incident_id
-            ):
+            if exclude_incident_id is not None and incident.incident_id == exclude_incident_id:
                 continue
 
             candidates.append(

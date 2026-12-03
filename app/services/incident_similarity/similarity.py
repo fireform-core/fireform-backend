@@ -42,6 +42,7 @@ def cosine_similarity(
     # Avoid floating-point precision errors outside the valid range.
     return max(-1.0, min(1.0, similarity))
 
+
 def rank_similar_incidents(
     query_embedding: Sequence[float],
     candidates: Sequence,

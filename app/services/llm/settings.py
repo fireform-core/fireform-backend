@@ -9,7 +9,7 @@ provider off with a warning, so the rest keep working.
 """
 
 import ipaddress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from openform.ai.settings import LLMSettings, ProviderSettings

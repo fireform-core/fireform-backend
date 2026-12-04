@@ -1,7 +1,7 @@
 """In-process speech-to-text for the desktop build — backed by openform-core."""
 
 from openform.audio.local import (
-    SAMPLE_RATE,
+    SAMPLE_RATE,  # noqa: F401 (re-exported for callers/tests)
     LocalWhisperProvider,
     StreamingTranscriber as _CoreStreamingTranscriber,
     _clean,

@@ -3,6 +3,8 @@ import logging
 from fastapi import APIRouter, Depends, File, UploadFile, Query, Request
 from sqlmodel import Session
 
+from openform.ai.errors import LLMError
+
 from app.api.deps import get_db, verify_api_key
 from app.api.schemas.forms import (
     FormFill,
@@ -50,7 +52,7 @@ def fill_form(request: Request, form: FormFill, db: Session = Depends(get_db)):
             input_text=submission.input_text,
             output_pdf_path=submission.output_pdf_path,
         )
-    except AppError:
+    except (AppError, LLMError):
         raise
     except Exception as e:
         # Not an error we know, so keep the traceback

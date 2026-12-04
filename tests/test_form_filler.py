@@ -16,7 +16,7 @@ from app.services.form_filler import filler, geometry, template
 from app.services.llm import ModelInfo
 
 ICS_205A = str(Path(__file__).resolve().parents[1] / "benchmark/data/pdfs/ics_205a.pdf")
-TABLE = "resource_summary_0_table"
+TABLE = "table_0"
 TEMPLATE_DESCRIPTION = "Wildfire incident communications plan"
 
 

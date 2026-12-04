@@ -1,4 +1,4 @@
-"""Build the client for one provider from its checked settings (settings.py)."""
+"""Build the client for one provider from its checked settings — backed by openform-core."""
 
 from app.api.schemas.enums import LLMProvider
 from app.services.llm.base import LLM
@@ -8,7 +8,6 @@ from app.services.llm.settings import ProviderSettings
 
 
 def create_llm(settings: ProviderSettings) -> LLM:
-    # Ollama has its own transport, every other provider speaks the OpenAI API
     if settings.provider is LLMProvider.ollama:
         return OllamaLLM(
             host=settings.base_url,

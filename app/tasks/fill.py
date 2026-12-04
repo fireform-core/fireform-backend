@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from uuid import UUID
 
+from openform.ai.errors import LLMError
+
 from app.api.schemas.enums import JobStatus
 from app.core.celery import celery_app
 from app.core.errors.base import AppError
@@ -53,7 +55,7 @@ def fill_form_task(
         return {"job_id": job.job_id, "result_url": job.result_url}
 
     except Exception as e:
-        if isinstance(e, AppError):
+        if isinstance(e, (AppError, LLMError)):
             logger.error("fill_form_task %s failed with %s: %s", self.request.id, e.error_code, e.message)
             error = {"error_code": e.error_code, "message": e.message}
         else:

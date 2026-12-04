@@ -2,7 +2,7 @@
 
 import os
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 block_cipher = None
 
@@ -10,7 +10,8 @@ datas = [
     ("alembic.ini", "."),
     ("alembic", "alembic"),
     ("data/inputs/file_template_manual.pdf", "data/inputs"),
-    ("app/services/form_filler/prompt.txt", "app/services/form_filler"),
+    ("app/services/form_filler/prompts", "app/services/form_filler/prompts"),
+    *collect_data_files("openform"),
 ]
 
 hiddenimports = [

@@ -4,28 +4,39 @@ from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from openform.ai.errors import LLMError
+
 from app.core.config import RETRY_AFTER_SECONDS
 from app.core.errors.base import AppError
 
 logger = logging.getLogger(__name__)
 
 
+def _handle_structured_error(request: Request, exc: AppError | LLMError):
+    # Server side failures (a rejected API key, a model that is gone) are
+    # logged here once. Client mistakes (4xx) only go back in the response.
+    if exc.status_code >= 500:
+        logger.error(
+            "%s %s failed with %s %s: %s",
+            request.method, request.url.path, exc.status_code, exc.error_code, exc.message,
+        )
+    body: dict = {"error_code": exc.error_code, "message": exc.message}
+    detail = getattr(exc, "detail", None)
+    if detail is not None:
+        body["detail"] = detail
+    if exc.status_code == 503:
+        body["retry_after_seconds"] = RETRY_AFTER_SECONDS
+    return JSONResponse(status_code=exc.status_code, content=body)
+
+
 def register_exception_handlers(app):
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, exc: AppError):
-        # Server side failures (a rejected API key, a model that is gone) are
-        # logged here once. Client mistakes (4xx) only go back in the response.
-        if exc.status_code >= 500:
-            logger.error(
-                "%s %s failed with %s %s: %s",
-                request.method, request.url.path, exc.status_code, exc.error_code, exc.message,
-            )
-        body: dict = {"error_code": exc.error_code, "message": exc.message}
-        if exc.detail is not None:
-            body["detail"] = exc.detail
-        if exc.status_code == 503:
-            body["retry_after_seconds"] = RETRY_AFTER_SECONDS
-        return JSONResponse(status_code=exc.status_code, content=body)
+        return _handle_structured_error(request, exc)
+
+    @app.exception_handler(LLMError)
+    async def llm_error_handler(request: Request, exc: LLMError):
+        return _handle_structured_error(request, exc)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError):

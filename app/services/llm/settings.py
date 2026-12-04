@@ -12,43 +12,13 @@ import ipaddress
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+from openform.ai.settings import LLMSettings, ProviderSettings
+
 from app.api.schemas.enums import LLMProvider
 from app.core import config
 from app.services.llm.errors import LLMConfigError
 from app.services.llm.selection import ModelSelection
 from app.services.llm.specs import DEFAULT_OLLAMA_INSTALLABLE_MODELS, SPECS, ProviderSpec
-
-
-@dataclass(frozen=True)
-class ProviderSettings:
-    spec: ProviderSpec
-    base_url: str
-    models: ModelSelection
-    default_model: str | None
-    api_key: str = field(default="", repr=False)
-    timeout: int = 300
-    pull_timeout: int = 120
-    installable_models: tuple[str, ...] = ()
-    max_retries: int = 3
-    temperature: float | None = None
-    structured_output: bool = True
-    max_tokens: int | None = None
-    manual_models: tuple[str, ...] = ()
-
-    @property
-    def provider(self) -> LLMProvider:
-        return self.spec.provider
-
-
-@dataclass(frozen=True)
-class LLMSettings:
-    providers: dict[LLMProvider, ProviderSettings]
-    default_provider: LLMProvider
-    warnings: tuple[str, ...] = field(default=())
-
-    @property
-    def default_model(self) -> str:
-        return self.providers[self.default_provider].default_model
 
 
 @dataclass(frozen=True)

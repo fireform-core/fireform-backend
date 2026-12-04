@@ -27,3 +27,4 @@ reportlab
 slowapi
 websockets
 faster-whisper
+openform-core>=0.1.0,<0.2.0

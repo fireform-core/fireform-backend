@@ -129,12 +129,6 @@ class IncidentSimilarityService:
                 )
             )
 
-        if exclude_incident_id is not None:
-            candidates = [
-                candidate
-                for candidate in candidates
-                if candidate.incident_id != exclude_incident_id
-            ]
 
         return rank_similar_incidents(
             query_embedding,

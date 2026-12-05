@@ -5,15 +5,18 @@ from collections.abc import Callable
 import requests
 
 from accuracy import _is_blank, match_rows
-from config import JUDGE_CONTEXT_TOKENS, JUDGE_HOST, JUDGE_MODEL, JUDGE_TIMEOUT_SECONDS
+from config import JUDGE_API_KEY, JUDGE_BASE_URL, JUDGE_MAX_TOKENS, JUDGE_MODEL, JUDGE_TIMEOUT_SECONDS
 
 JUDGE_THRESHOLD = 0.99
-JUDGE_OLLAMA_URL = JUDGE_HOST + "/api/generate"
+JUDGE_URL = (
+    f"{JUDGE_BASE_URL}/chat/completions"
+    if JUDGE_BASE_URL.endswith("/v1")
+    else f"{JUDGE_BASE_URL}/v1/chat/completions"
+)
 JUDGE_OPTIONS = {
-    "num_ctx": JUDGE_CONTEXT_TOKENS,
-    "num_predict": 4096,
     "temperature": 0,
-    "seed": 42,
+    "max_tokens": JUDGE_MAX_TOKENS,
+    "response_format": {"type": "json_object"},
 }
 
 
@@ -93,12 +96,18 @@ Incident narrative:
 
     return {
         "model": JUDGE_MODEL,
-        "prompt": prompt,
-        "format": "json",
-        "stream": False,
-        "think": False,
-        "options": JUDGE_OPTIONS,
+        "messages": [{"role": "user", "content": prompt}],
+        **JUDGE_OPTIONS,
     }
+
+
+def _strip_code_fence(text: str) -> str:
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if len(lines) >= 2 and lines[-1].strip() == "```":
+            return "\n".join(lines[1:-1]).strip()
+    return stripped
 
 
 def judge_low_scoring_fields(
@@ -125,21 +134,25 @@ def judge_low_scoring_fields(
     payload = _build_payload(narrative, candidates)
     result["payload"] = payload
 
+    headers = {"Authorization": f"Bearer {JUDGE_API_KEY}"} if JUDGE_API_KEY else {}
     try:
         response = requests.post(
-            JUDGE_OLLAMA_URL,
+            JUDGE_URL,
             json=payload,
+            headers=headers,
             timeout=JUDGE_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
         response_body = response.json()
         if not isinstance(response_body, dict):
-            raise ValueError("Ollama judge response was not a JSON object")
-        result["response"] = {
-            key: value for key, value in response_body.items() if key != "context"
-        }
-        judge_output = json.loads(response_body.get("response", "{}"))
-    except (requests.RequestException, ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise ValueError("llama.cpp judge response was not a JSON object")
+        result["response"] = response_body
+        choices = response_body.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            raise ValueError("llama.cpp judge response contained no choices")
+        content = (choices[0].get("message") or {}).get("content", "{}")
+        judge_output = json.loads(_strip_code_fence(content))
+    except (requests.RequestException, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
         return result
 

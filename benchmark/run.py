@@ -36,7 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config  # noqa: F401  imported for its side effect: loads benchmark/.env before `app`
 
-from app.core.config import OLLAMA_HOST, OLLAMA_MODEL
+from app.core.config import LLM_MODEL, LLM_PROVIDER, LLM_PROVIDER_ENV
 from app.services.form_filler import filler
 import compare
 import report
@@ -103,8 +103,10 @@ def run_doc(doc, run_dir, model):
 
 
 def main():
+    default_model = LLM_MODEL or "Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M"
+    base_url = LLM_PROVIDER_ENV.get(LLM_PROVIDER, {}).get("BASE_URL", "")
     parser = argparse.ArgumentParser()
-    parser.add_argument("-m", "--model", default=OLLAMA_MODEL, help="Ollama model")
+    parser.add_argument("-m", "--model", default=default_model, help="Model ID under test")
     parser.add_argument("-d", "--docs", nargs="*", help="documents to run (default: all)")
     parser.add_argument("--baseline", action="store_true",
                         help="publish this run to baselines/<model>/ (full runs only)")
@@ -117,7 +119,7 @@ def main():
     run_dir = os.path.join(RESULTS_DIR, f"{stamp}_{safe_name(args.model)}")
     os.makedirs(run_dir, exist_ok=True)
     sys.stdout = Tee(os.path.join(run_dir, "run.log"))
-    print(f"Model: {args.model} @ {OLLAMA_HOST}   Documents: {len(docs)}   Output: {run_dir}")
+    print(f"Provider: {LLM_PROVIDER}   Model: {args.model} @ {base_url}   Documents: {len(docs)}   Output: {run_dir}")
 
     info = run_info.collect(args.model, docs, sys.argv[1:])
     save_text(run_dir, "prompt.txt", filler.PROMPT)

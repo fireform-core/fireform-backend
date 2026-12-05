@@ -15,9 +15,8 @@ from importlib import metadata
 import requests
 
 import llm_judge
-from app.core.config import OLLAMA_HOST, OLLAMA_TIMEOUT
+from app.core.config import LLM_PROVIDER, LLM_PROVIDER_ENV, LLM_TIMEOUT
 from app.services.form_filler import filler
-from app.services.llm.ollama import OPTIONS
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGES = ["pypdf", "pdfplumber", "requests"]
@@ -25,26 +24,27 @@ PACKAGES = ["pypdf", "pdfplumber", "requests"]
 
 def collect(model, docs, argv):
     """Settings known before the run starts."""
+    base_url = LLM_PROVIDER_ENV.get(LLM_PROVIDER, {}).get("BASE_URL", "")
     return {
         "date": time.strftime("%Y-%m-%d %H:%M:%S %z"),
         "command": "python3 run.py " + " ".join(argv),
         "code": git_state(),
         "model_under_test": {
+            "provider": LLM_PROVIDER,
             "model": model,
-            **ollama_model_info(OLLAMA_HOST, model),
-            "options": OPTIONS,
-            "timeout_seconds": OLLAMA_TIMEOUT,
+            **llama_cpp_model_info(base_url, model),
+            "timeout_seconds": LLM_TIMEOUT,
             "prompt_file": "prompt.txt",
             "prompt_sha256": sha256(filler.PROMPT),
         },
         "judge": {
+            "provider": "llama_cpp",
             "model": llm_judge.JUDGE_MODEL,
-            **ollama_model_info(llm_judge.JUDGE_HOST, llm_judge.JUDGE_MODEL),
+            **llama_cpp_model_info(llm_judge.JUDGE_BASE_URL, llm_judge.JUDGE_MODEL),
             "options": llm_judge.JUDGE_OPTIONS,
             "timeout_seconds": llm_judge.JUDGE_TIMEOUT_SECONDS,
             "threshold": llm_judge.JUDGE_THRESHOLD,
         },
-        "ollama_version": ollama_version(OLLAMA_HOST),
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
@@ -88,26 +88,22 @@ def git_state():
     }
 
 
-def ollama_model_info(host, model):
-    """Digest, size and quantization of the model on its Ollama server."""
-    info = {"digest": None, "details": None}
+def llama_cpp_model_info(base_url, model):
+    """Metadata reported by llama.cpp's /v1/models endpoint."""
+    info = {"owned_by": None, "meta": None}
+    if not base_url:
+        return info
+    models_url = f"{base_url.rstrip('/')}/models" if base_url.rstrip("/").endswith("/v1") else f"{base_url.rstrip('/')}/v1/models"
     try:
-        tags = requests.get(host + "/api/tags", timeout=10).json()
-        for m in tags.get("models", []):
-            if m.get("name") == model or m.get("model") == model:
-                info["digest"] = m.get("digest")
-        show = requests.post(host + "/api/show", json={"model": model}, timeout=10).json()
-        info["details"] = show.get("details")
+        data = requests.get(models_url, timeout=10).json()
+        for m in data.get("data", []):
+            if m.get("id") == model or model in (m.get("aliases") or []):
+                info["owned_by"] = m.get("owned_by")
+                info["meta"] = m.get("meta")
+                break
     except (requests.RequestException, ValueError):
         pass
     return info
-
-
-def ollama_version(host):
-    try:
-        return requests.get(host + "/api/version", timeout=10).json().get("version")
-    except (requests.RequestException, ValueError):
-        return None
 
 
 def package_version(name):

@@ -174,6 +174,28 @@ class Incident(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     deleted_at: datetime | None = None
 
+class IncidentEmbedding(SQLModel, table=True):
+    __tablename__ = "incident_embeddings"
+    __table_args__ = (
+        UniqueConstraint(
+            "incident_id",
+            name="uq_incident_embeddings_incident_id",
+        ),
+    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    incident_id: UUID = Field(foreign_key="incidents.incident_id")
+    embedding: list[float] = Field(
+        sa_column=Column(JSON, nullable=False)
+    )
+    model_name: str
+    model_version: str | None = None
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+    updated_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+
 
 class Form(SQLModel, table=True):
     __tablename__ = "forms"

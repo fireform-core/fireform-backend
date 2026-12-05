@@ -13,6 +13,7 @@ from app.api.routes import (
     templates,
     weather,
     zipcode,
+    incident_similarity,
 )
 from app.core.config import API_PREFIX
 
@@ -30,3 +31,4 @@ api_router.include_router(profiles.router, prefix=API_PREFIX)
 api_router.include_router(profiles.router)
 api_router.include_router(reports.router, prefix=API_PREFIX)
 api_router.include_router(streaming.router, prefix=API_PREFIX)
+api_router.include_router(incident_similarity.router, prefix=API_PREFIX)

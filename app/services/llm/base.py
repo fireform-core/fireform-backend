@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 from app.api.schemas.enums import HealthState, LLMProvider
-from app.services.llm.errors import LLMNotAvailableError, LLMResponseError
+from app.services.llm.errors import LLMResponseError
 
 # Health and model list calls should answer fast. A fill can take minutes, these can't.
 PROBE_TIMEOUT_SECONDS = 5
@@ -57,11 +57,9 @@ class LLM(ABC):
         except LLMResponseError as exc:
             raise LLMResponseError(f"{self.provider.value} model {model}: {exc.message}") from None
 
+    @abstractmethod
     def embed(self, text: str, model: str | None = None) -> list[float]:
-        """Generate an embedding vector if supported by this provider."""
-        raise LLMNotAvailableError(
-            f"{self.provider.value} does not support embeddings."
-        )
+        """Generate an embedding vector."""
 
     @abstractmethod
     def _generate(self, prompt: str, schema: dict, model: str) -> str:

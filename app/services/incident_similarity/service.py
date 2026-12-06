@@ -5,7 +5,7 @@ from uuid import UUID
 
 from sqlmodel import Session
 
-from app.api.schemas.enums import ExtractionStatus, LLMProvider
+from app.api.schemas.enums import ExtractionStatus
 from app.core.config import INCIDENT_EMBEDDING_MODEL
 from app.core.errors.base import AppError
 from app.db.repositories import (
@@ -149,16 +149,16 @@ class RegistryEmbeddingProvider:
         return self.client.embed(text, model=self.model)
 
 def get_embedding_provider() -> RegistryEmbeddingProvider:
-    """Get the configured Ollama embedding interface through the LLM registry."""
+    """Get an enabled provider that supports embeddings."""
 
     if not INCIDENT_EMBEDDING_MODEL:
         raise LLMNotAvailableError(
             "Incident embedding model is not configured. "
-            "Set INCIDENT_EMBEDDING_MODEL to an embedding model available in Ollama."
+            "Set INCIDENT_EMBEDDING_MODEL to an available embedding model."
         )
 
     registry = get_registry()
-    client = registry.client(LLMProvider.ollama)
+    client = registry.embedding_client()
 
     return RegistryEmbeddingProvider(
         client=client,

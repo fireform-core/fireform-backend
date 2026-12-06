@@ -142,7 +142,7 @@ def test_embedding_provider_requires_model_configuration(monkeypatch):
         similarity_service.get_embedding_provider()
 
 
-def test_embedding_provider_uses_ollama_registry_client_and_configured_model(
+def test_embedding_provider_uses_registry_embedding_client_and_configured_model(
     monkeypatch,
 ):
     from types import SimpleNamespace
@@ -155,8 +155,7 @@ def test_embedding_provider_uses_ollama_registry_client_and_configured_model(
     client.embed.return_value = [0.1, 0.2, 0.3]
 
     registry = Mock()
-    registry.default = SimpleNamespace(provider=LLMProvider.gemini)
-    registry.client.return_value = client
+    registry.embedding_client.return_value = client
 
     monkeypatch.setattr(
         similarity_service,
@@ -175,7 +174,7 @@ def test_embedding_provider_uses_ollama_registry_client_and_configured_model(
     assert provider.model == "custom-embedding-model"
     assert result == [0.1, 0.2, 0.3]
 
-    registry.client.assert_called_once_with(LLMProvider.ollama)
+    registry.embedding_client.assert_called_once_with()
     client.embed.assert_called_once_with(
         "Equipment failure",
         model="custom-embedding-model",
@@ -194,8 +193,7 @@ def test_embedding_provider_propagates_unsupported_provider_error(monkeypatch):
     )
 
     registry = Mock()
-    registry.default = SimpleNamespace(provider="openai")
-    registry.client.return_value = client
+    registry.embedding_client.return_value = client
 
     monkeypatch.setattr(
         similarity_service,

@@ -24,6 +24,7 @@ class ProviderSpec:
     required_generation_method: str = ""
     model_list_page_limit: int = 20
     excluded_id_markers: tuple[str, ...] = ()
+    supports_embeddings: bool = False
 
     @property
     def prefix(self) -> str:
@@ -38,7 +39,7 @@ class ProviderSpec:
 
 
 SPECS: dict[LLMProvider, ProviderSpec] = {
-    LLMProvider.ollama: ProviderSpec(LLMProvider.ollama, needs_key=False),
+    LLMProvider.ollama: ProviderSpec(LLMProvider.ollama, needs_key=False, supports_embeddings=True),
     LLMProvider.llama_cpp: ProviderSpec(
         LLMProvider.llama_cpp,
         "http://127.0.0.1:8080/v1",
@@ -58,6 +59,7 @@ SPECS: dict[LLMProvider, ProviderSpec] = {
             "image",
             "audio",
         ),
+        supports_embeddings=True,
     ),
     LLMProvider.gemini: ProviderSpec(
         LLMProvider.gemini,

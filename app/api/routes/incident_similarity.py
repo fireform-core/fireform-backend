@@ -12,30 +12,11 @@ from app.api.schemas.incident_similarity import (
     SimilarIncidentSearchResponse,
     SimilarIncidentResult,
 )
-from app.core.config import INCIDENT_EMBEDDING_MODEL
-from app.services.incident_similarity.ollama_embeddings import (
-    OllamaEmbeddingProvider,
+from app.services.incident_similarity.service import (
+    IncidentSimilarityService,
+    get_embedding_provider,
 )
-from app.services.incident_similarity.service import IncidentSimilarityService
-from app.services.llm.errors import LLMNotAvailableError
-from app.services.llm.settings import load_settings
-from app.api.schemas.enums import LLMProvider
-
 router = APIRouter(prefix="/incidents", tags=["incident similarity"])
-
-
-def get_embedding_provider():
-    settings = load_settings()
-    ollama = settings.providers.get(LLMProvider.ollama)
-
-    if ollama is None or not INCIDENT_EMBEDDING_MODEL:
-        raise LLMNotAvailableError("Ollama incident embedding model is not configured.")
-
-    return OllamaEmbeddingProvider(
-        host=ollama.base_url,
-        model=INCIDENT_EMBEDDING_MODEL,
-        timeout=ollama.timeout,
-    )
 
 
 @router.post(

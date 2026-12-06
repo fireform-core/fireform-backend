@@ -1,26 +1,27 @@
 """Coordinate incident embedding generation and similarity search."""
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from sqlmodel import Session
 
-from app.api.schemas.enums import ExtractionStatus
+from app.api.schemas.enums import ExtractionStatus, LLMProvider
+from app.core.config import INCIDENT_EMBEDDING_MODEL
 from app.core.errors.base import AppError
 from app.db.repositories import (
     get_incident_with_context,
+    list_incident_embeddings_with_incidents,
     save_incident_embedding,
 )
-from app.models import IncidentEmbedding
+from app.models import Incident, IncidentEmbedding
 from app.services.incident_similarity.similarity import (
     rank_similar_incidents,
 )
 from app.services.incident_similarity.text_preparation import (
     prepare_incident_text,
 )
-from app.db.repositories import list_incident_embeddings_with_incidents
-
-from dataclasses import dataclass
-from app.models import Incident
+from app.services.llm import get_registry
+from app.services.llm.errors import LLMNotAvailableError
 
 
 @dataclass
@@ -136,3 +137,30 @@ class IncidentSimilarityService:
             limit=limit,
             min_similarity=min_similarity,
         )
+
+class RegistryEmbeddingProvider:
+    """Adapt a configured FireForm LLM client to the embedding interface."""
+
+    def __init__(self, client, model: str):
+        self.client = client
+        self.model = model
+
+    def embed(self, text: str) -> list[float]:
+        return self.client.embed(text, model=self.model)
+
+def get_embedding_provider() -> RegistryEmbeddingProvider:
+    """Get the configured Ollama embedding interface through the LLM registry."""
+
+    if not INCIDENT_EMBEDDING_MODEL:
+        raise LLMNotAvailableError(
+            "Incident embedding model is not configured. "
+            "Set INCIDENT_EMBEDDING_MODEL to an embedding model available in Ollama."
+        )
+
+    registry = get_registry()
+    client = registry.client(LLMProvider.ollama)
+
+    return RegistryEmbeddingProvider(
+        client=client,
+        model=INCIDENT_EMBEDDING_MODEL,
+    )

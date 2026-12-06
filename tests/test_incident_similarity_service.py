@@ -126,3 +126,89 @@ def test_search_similar_incidents(db, monkeypatch):
     assert len(results) == 2
     assert results[0][0].incident.incident_name == "Chemical leakage"
     assert results[0][1] > results[1][1]
+
+
+def test_embedding_provider_requires_model_configuration(monkeypatch):
+    from app.services.llm.errors import LLMNotAvailableError
+    from app.services.incident_similarity import service as similarity_service
+
+    monkeypatch.setattr(
+        similarity_service,
+        "INCIDENT_EMBEDDING_MODEL",
+        None,
+    )
+
+    with pytest.raises(LLMNotAvailableError, match="not configured"):
+        similarity_service.get_embedding_provider()
+
+
+def test_embedding_provider_uses_ollama_registry_client_and_configured_model(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from app.api.schemas.enums import LLMProvider
+    from app.services.incident_similarity import service as similarity_service
+
+    client = Mock()
+    client.embed.return_value = [0.1, 0.2, 0.3]
+
+    registry = Mock()
+    registry.default = SimpleNamespace(provider=LLMProvider.gemini)
+    registry.client.return_value = client
+
+    monkeypatch.setattr(
+        similarity_service,
+        "INCIDENT_EMBEDDING_MODEL",
+        "custom-embedding-model",
+    )
+    monkeypatch.setattr(
+        similarity_service,
+        "get_registry",
+        lambda: registry,
+    )
+
+    provider = similarity_service.get_embedding_provider()
+    result = provider.embed("Equipment failure")
+
+    assert provider.model == "custom-embedding-model"
+    assert result == [0.1, 0.2, 0.3]
+
+    registry.client.assert_called_once_with(LLMProvider.ollama)
+    client.embed.assert_called_once_with(
+        "Equipment failure",
+        model="custom-embedding-model",
+    )
+
+def test_embedding_provider_propagates_unsupported_provider_error(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from app.services.incident_similarity import service as similarity_service
+    from app.services.llm.errors import LLMNotAvailableError
+
+    client = Mock()
+    client.embed.side_effect = LLMNotAvailableError(
+        "This provider does not support embeddings."
+    )
+
+    registry = Mock()
+    registry.default = SimpleNamespace(provider="openai")
+    registry.client.return_value = client
+
+    monkeypatch.setattr(
+        similarity_service,
+        "INCIDENT_EMBEDDING_MODEL",
+        "custom-embedding-model",
+    )
+    monkeypatch.setattr(
+        similarity_service,
+        "get_registry",
+        lambda: registry,
+    )
+
+    provider = similarity_service.get_embedding_provider()
+
+    with pytest.raises(LLMNotAvailableError, match="does not support embeddings"):
+        provider.embed("Equipment failure")

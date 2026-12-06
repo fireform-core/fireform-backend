@@ -49,10 +49,9 @@ DB_ECHO = os.getenv("FIREFORM_DB_ECHO", "false" if FIREFORM_DESKTOP else "true")
 # --- External services ----------------------------------------------------
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:1.5b")
-INCIDENT_EMBEDDING_MODEL = os.getenv(
-    "INCIDENT_EMBEDDING_MODEL",
-    "nomic-embed-text",
-).strip()
+INCIDENT_EMBEDDING_MODEL = (
+    os.getenv("INCIDENT_EMBEDDING_MODEL", "").strip() or None
+)
 OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "300"))
 OLLAMA_PULL_TIMEOUT = int(os.getenv("OLLAMA_PULL_TIMEOUT", "120"))
 OLLAMA_INSTALLABLE_MODELS = os.getenv("OLLAMA_INSTALLABLE_MODELS", "").strip()

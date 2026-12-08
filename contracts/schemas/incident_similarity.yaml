@@ -1,0 +1,96 @@
+
+IncidentEmbeddingResponse:
+  type: object
+  required:
+    - incident_id
+    - model_name
+    - updated_at
+  properties:
+    incident_id:
+      type: string
+      format: uuid
+    model_name:
+      type: string
+    model_version:
+      type: string
+      nullable: true
+    updated_at:
+      type: string
+      format: date-time
+
+SimilarIncidentSearchRequest:
+  type: object
+  required:
+    - query_text
+  properties:
+    query_text:
+      type: string
+      minLength: 1
+      maxLength: 10000
+      description: Incident description used to find semantically similar historical incidents.
+    limit:
+      type: integer
+      default: 5
+      minimum: 1
+      maximum: 100
+    min_similarity:
+      type: number
+      default: 0.0
+      minimum: -1.0
+      maximum: 1.0
+    exclude_incident_id:
+      type: string
+      format: uuid
+      nullable: true
+
+SimilarIncidentResult:
+  type: object
+  required:
+    - incident_id
+    - similarity_score
+  properties:
+    incident_id:
+      type: string
+      format: uuid
+    incident_number:
+      type: string
+      nullable: true
+    incident_name:
+      type: string
+      nullable: true
+    incident_type:
+      type: string
+      nullable: true
+    incident_date:
+      type: string
+      format: date
+      nullable: true
+    tags:
+      type: array
+      nullable: true
+      items:
+        type: string
+    notes:
+      type: string
+      nullable: true
+    similarity_score:
+      type: number
+      minimum: -1.0
+      maximum: 1.0
+
+SimilarIncidentSearchResponse:
+  type: object
+  required:
+    - query_text
+    - results
+    - total
+  properties:
+    query_text:
+      type: string
+    results:
+      type: array
+      items:
+        $ref: "#/SimilarIncidentResult"
+    total:
+      type: integer
+      minimum: 0

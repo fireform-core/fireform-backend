@@ -20,7 +20,7 @@ from app.services.llm.base import DownloadableModelInfo, LLM, ModelInfo
 from app.services.llm.errors import LLMError, LLMNotAvailableError, LLMResponseError
 from app.services.llm.factory import create_llm
 from app.services.llm.settings import LLMSettings, ProviderSettings
-from app.services.llm.specs import DEFAULT_OLLAMA_INSTALLABLE_MODELS
+from app.services.llm.specs import DEFAULT_OLLAMA_INSTALLABLE_MODELS, SPECS
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,26 @@ class LLMRegistry:
             return self._clients[provider]
         except KeyError:
             raise LLMNotAvailableError(self._not_enabled(provider)) from None
+
+    def embedding_client(self, provider: LLMProvider | str | None = None) -> LLM:
+        """Return an enabled provider that supports embeddings."""
+        if provider is not None:
+            provider = self._parse_provider(provider)
+
+            if not SPECS[provider].supports_embeddings:
+                raise LLMNotAvailableError(
+                    f"{provider.value} does not support embeddings."
+                )
+
+            return self.client(provider)
+
+        for candidate in self._clients:
+            if SPECS[candidate].supports_embeddings:
+                return self.client(candidate)
+
+        raise LLMNotAvailableError(
+            "No enabled LLM provider supports embeddings."
+        )
 
     def catalog(self, refresh: bool = False) -> list[ProviderCatalog]:
         """Every enabled provider and its models. Providers are asked in parallel."""

@@ -62,6 +62,9 @@ class FakeLLM(LLM):
     def health(self):
         raise NotImplementedError
 
+    def embed(self, text: str, model: str | None = None) -> list[float]:
+        raise NotImplementedError
+
 
 class Clock:
     def __init__(self):
@@ -155,6 +158,27 @@ class TestModelSelection:
 # ---------------------------------------------------------------------------
 # LLMRegistry
 # ---------------------------------------------------------------------------
+
+def test_embedding_client_returns_enabled_embedding_provider(registry, ollama):
+    assert registry.embedding_client() is ollama
+
+
+def test_embedding_client_rejects_unsupported_provider(registry):
+    with pytest.raises(
+        LLMNotAvailableError,
+        match="gemini does not support embeddings",
+    ):
+        registry.embedding_client(GEMINI)
+
+
+def test_embedding_client_raises_when_no_provider_supports_embeddings(gemini):
+    registry = _registry({GEMINI: gemini})
+
+    with pytest.raises(
+        LLMNotAvailableError,
+        match="No enabled LLM provider supports embeddings",
+    ):
+        registry.embedding_client()
 
 class TestResolve:
 

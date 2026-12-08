@@ -5,6 +5,7 @@ context size or the seed. Large forms need the 32k context, so we stay native.
 """
 
 import json
+import math
 import logging
 import threading
 import time
@@ -18,6 +19,7 @@ from app.services.llm.errors import (
     LLMError,
     LLMModelNotFoundError,
     LLMModelNotInstalledError,
+    LLMNotAvailableError,
     LLMResponseError,
     LLMUnavailableError,
 )
@@ -123,6 +125,48 @@ class OllamaLLM(LLM):
         }
         body = self._request("post", "/api/generate", json=payload, timeout=self.timeout, model=model)
         return body.get("response", "")
+
+    def embed(self, text: str, model: str | None = None) -> list[float]:
+        """Generate one embedding vector using Ollama's native embedding API."""
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Text to embed cannot be empty.")
+
+        if not model:
+            raise LLMNotAvailableError(
+                "An embedding model must be configured for Ollama."
+            )
+
+        body = self._request(
+            "post",
+            "/api/embed",
+            json={"model": model, "input": text},
+            timeout=self.timeout,
+            model=model,
+        )
+
+        embeddings = body.get("embeddings") if isinstance(body, dict) else None
+
+        if (
+            not isinstance(embeddings, list)
+            or len(embeddings) != 1
+            or not isinstance(embeddings[0], list)
+            or not embeddings[0]
+        ):
+            raise LLMResponseError("Ollama returned an invalid embedding vector.")
+
+        vector = embeddings[0]
+
+        if any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            for value in vector
+        ):
+            raise LLMResponseError(
+                "Ollama returned non-numeric or non-finite embedding values."
+            )
+
+        return [float(value) for value in vector]
 
     def list_models(self) -> list[ModelInfo]:
         return self._to_models(self._request("get", "/api/tags"), self._running())

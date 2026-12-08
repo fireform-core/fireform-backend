@@ -58,6 +58,28 @@ class OpenAICompatibleLLM(LLM):
             default_headers=headers,
         )
 
+    def embed(self, text: str, model: str | None = None) -> list[float]:
+        """Generate an embedding using the OpenAI-compatible embeddings API."""
+        model = model or self.model
+
+        if not model:
+            raise LLMResponseError(
+                f"No embedding model configured for {self.provider.value}."
+            )
+
+        with self._translate_errors(model):
+            response = self.client.embeddings.create(
+                model=model,
+                input=text,
+            )
+
+        if not response.data:
+            raise LLMResponseError(
+                f"{self.provider.value} returned no embedding."
+            )
+
+        return response.data[0].embedding
+
     def _generate(self, prompt: str, schema: dict, model: str) -> str:
         # Optional settings are only sent when set, since some models reject them
         # (OpenAI reasoning models refuse temperature and max_tokens, for example)

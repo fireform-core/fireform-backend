@@ -3,8 +3,16 @@ from uuid import UUID
 
 from sqlmodel import Session, select
 
-from app.models import FormSubmission, Input, Job, Report, Template
-
+from app.models import (
+    Extraction,
+    FormSubmission,
+    Incident,
+    IncidentEmbedding,
+    Input,
+    Job,
+    Report,
+    Template,
+)
 
 # Templates
 def create_template(session: Session, template: Template) -> Template:
@@ -162,6 +170,85 @@ def get_submissions_in_date_range(
             FormSubmission.created_at <= end_dt,
         )
         .order_by(FormSubmission.created_at.asc(), FormSubmission.id.asc())
+    )
+    return list(session.exec(statement).all())
+
+# Incidents
+def get_incident_with_context(
+    session: Session,
+    incident_id: UUID,
+) -> tuple[Incident, Extraction, Input] | None:
+    """Retrieve a non-deleted incident with its extraction and input."""
+    statement = (
+        select(Incident, Extraction, Input)
+        .join(Extraction, Incident.extract_id == Extraction.extract_id)
+        .join(Input, Extraction.input_id == Input.input_id)
+        .where(
+            Incident.incident_id == incident_id,
+            Incident.deleted_at.is_(None),
+        )
+    )
+    return session.exec(statement).first()
+
+
+# Incident Embeddings
+def save_incident_embedding(
+    session: Session,
+    embedding: IncidentEmbedding,
+) -> IncidentEmbedding:
+    """Create or replace the active embedding for an incident."""
+    existing = session.exec(
+        select(IncidentEmbedding).where(
+            IncidentEmbedding.incident_id == embedding.incident_id
+        )
+    ).first()
+
+    if existing:
+        existing.embedding = embedding.embedding
+        existing.model_name = embedding.model_name
+        existing.model_version = embedding.model_version
+        existing.updated_at = datetime.now(timezone.utc)
+        session.add(existing)
+        result = existing
+    else:
+        session.add(embedding)
+        result = embedding
+
+    session.commit()
+    session.refresh(result)
+    return result
+
+
+def get_incident_embedding(
+    session: Session,
+    incident_id: UUID,
+) -> IncidentEmbedding | None:
+    return session.exec(
+        select(IncidentEmbedding).where(
+            IncidentEmbedding.incident_id == incident_id
+        )
+    ).first()
+
+
+def list_incident_embeddings(
+    session: Session,
+) -> list[IncidentEmbedding]:
+    statement = (
+        select(IncidentEmbedding)
+        .join(Incident, Incident.incident_id == IncidentEmbedding.incident_id)
+        .where(Incident.deleted_at.is_(None))
+    )
+    return list(session.exec(statement))
+
+def list_incident_embeddings_with_incidents(session: Session):
+    """Return active incident embeddings with their incident records."""
+    statement = (
+        select(IncidentEmbedding, Incident)
+        .join(
+            Incident,
+            Incident.incident_id == IncidentEmbedding.incident_id,
+        )
+        .where(Incident.deleted_at.is_(None))
     )
     return list(session.exec(statement).all())
 

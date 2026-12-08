@@ -58,6 +58,10 @@ class LLM(ABC):
             raise LLMResponseError(f"{self.provider.value} model {model}: {exc.message}") from None
 
     @abstractmethod
+    def embed(self, text: str, model: str | None = None) -> list[float]:
+        """Generate an embedding vector."""
+
+    @abstractmethod
     def _generate(self, prompt: str, schema: dict, model: str) -> str:
         """Return the raw text the model produced."""
 

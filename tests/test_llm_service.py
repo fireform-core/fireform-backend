@@ -461,6 +461,27 @@ class TestOpenAICompatibleLLM:
             response.json.return_value = body
         return response
 
+    def test_embed_returns_embedding_vector(self):
+        llm = _openai_llm()
+        llm.client.embeddings.create.return_value = SimpleNamespace(
+            data=[SimpleNamespace(embedding=[0.1, 0.2, 0.3])]
+        )
+
+        result = llm.embed("test incident", model="text-embedding-3-small")
+
+        assert result == [0.1, 0.2, 0.3]
+        llm.client.embeddings.create.assert_called_once_with(
+            model="text-embedding-3-small",
+            input="test incident",
+        )
+
+    def test_embed_raises_when_response_is_empty(self):
+        llm = _openai_llm()
+        llm.client.embeddings.create.return_value = SimpleNamespace(data=[])
+
+        with pytest.raises(LLMResponseError, match="returned no embedding"):
+            llm.embed("test incident")
+
     def test_gemini_native_list_filters_capabilities_and_paginates(self, monkeypatch):
         llm = self._gemini()
         responses = iter([
@@ -861,7 +882,12 @@ class TestOpenAICompatibleLLM:
 class _FakeStreamResponse:
     """Simulates requests.Response.iter_content for a pull stream."""
 
-    def __init__(self, chunks: list[bytes], raise_at: int | None = None, raise_exc=None):
+    def __init__(
+        self,
+        chunks: list[bytes],
+        raise_at: int | None = None,
+        raise_exc: BaseException | None = None,
+    ):
         self._chunks = chunks
         self._raise_at = raise_at  # raise raise_exc after this many chunks
         self._raise_exc = raise_exc
@@ -874,6 +900,8 @@ class _FakeStreamResponse:
     def iter_content(self, chunk_size=None):
         for i, chunk in enumerate(self._chunks):
             if self._raise_at is not None and i >= self._raise_at:
+                if self._raise_exc is None:
+                    raise ValueError("raise_exc must be set when raise_at is provided")
                 raise self._raise_exc
             yield chunk
 
@@ -885,7 +913,6 @@ class _FakeStreamResponse:
 
     def close(self):
         self.closed = True
-
 
 def _pull_llm(pull_timeout=30):
     return OllamaLLM(host="http://ollama:11434", model="qwen2.5:1.5b", timeout=300, pull_timeout=pull_timeout)

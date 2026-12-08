@@ -599,6 +599,40 @@ class TestFormEndpoints:
         assert body["detail"]["max_size_bytes"] == 5
         assert body["detail"]["received_size_bytes"] == 8
 
+    def test_transcribe_unsupported_format_rejected(self, client, monkeypatch):
+        """A non-audio file is rejected with 415 before reaching whisper, not a 502."""
+        import io
+
+        def fake_whisper(*args, **kwargs):
+            raise AssertionError("whisper should not be called")
+
+        monkeypatch.setattr("app.api.routes.forms.call_whisper_asr", fake_whisper)
+
+        upload = ("audio", ("notes.txt", io.BytesIO(b"not audio"), "text/plain"))
+        resp = client.post(f"{API_PREFIX}/forms/transcribe", files=[upload])
+        assert resp.status_code == 415
+        body = resp.json()
+        assert body["error_code"] == "UNSUPPORTED_FORMAT"
+        assert "webm" in body["detail"]["accepted_formats"]
+
+    def test_transcribe_accepts_webm(self, client, monkeypatch):
+        """A .webm recording, which the Fill Form microphone sends, passes the format check."""
+        import io
+
+        captured = {}
+
+        def fake_whisper(content, filename, content_type):
+            captured["filename"] = filename
+            return "engine two on scene"
+
+        monkeypatch.setattr("app.api.routes.forms.call_whisper_asr", fake_whisper)
+
+        audio = ("audio", ("recording.webm", io.BytesIO(b"webmdata"), "audio/webm"))
+        resp = client.post(f"{API_PREFIX}/forms/transcribe", files=[audio])
+        assert resp.status_code == 200
+        assert resp.json()["text"] == "engine two on scene"
+        assert captured["filename"] == "recording.webm"
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Weather endpoint

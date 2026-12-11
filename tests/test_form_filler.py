@@ -213,6 +213,39 @@ def test_build_prompt_multilingual():
     assert filler.PROMPT_ES.rstrip() in prompt_es
 
 
+def test_profile_context_exact_layout():
+    profile = Profile(
+        name="Chief Smith",
+        profession="Firefighter",
+        role="IC",
+        custom_fields={"station": "12"},
+    )
+    assert filler.append_profile_context("BASE", profile, language="en") == (
+        "=== USER PROFILE CONTEXT ===\n"
+        "The form is being filled out by a user with the following profile:\n"
+        "- Name: Chief Smith\n"
+        "- Profession: Firefighter\n"
+        "- Role: IC\n"
+        "- Description: N/A\n"
+        "- Station: 12\n"
+        "\nPlease use this context to provide more relevant and tailored field suggestions and validations.\n\n"
+        "BASE"
+    )
+
+
+def test_profile_context_unknown_language_falls_back_to_english():
+    profile = Profile(name="Chief Smith", profession="Firefighter", role="IC")
+    assert filler.append_profile_context("BASE", profile, language="xx") == (
+        filler.append_profile_context("BASE", profile, language="en")
+    )
+
+
+def test_profile_labels_define_the_same_keys_for_every_language():
+    expected = set(filler._PROFILE_LABELS["en"])
+    for lang, labels in filler._PROFILE_LABELS.items():
+        assert set(labels) == expected, lang
+
+
 def test_fill_passes_language_to_call_model(tmp_path):
     pdf_path = _radio_form(tmp_path / "radio.pdf")
     out_path = tmp_path / "filled.pdf"

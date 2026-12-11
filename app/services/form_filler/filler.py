@@ -42,39 +42,49 @@ PROMPT_ES = get_base_prompt("es")
 PROMPT = PROMPT_EN
 
 
+# Profile context wording per language. A language missing here falls back to "en".
+_PROFILE_LABELS = {
+    "en": {
+        "header": "=== USER PROFILE CONTEXT ===",
+        "intro": "The form is being filled out by a user with the following profile:",
+        "name": "Name",
+        "profession": "Profession",
+        "role": "Role",
+        "description": "Description",
+        "outro": "Please use this context to provide more relevant and tailored field suggestions and validations.",
+    },
+    "es": {
+        "header": "=== CONTEXTO DEL PERFIL DE USUARIO ===",
+        "intro": "El formulario está siendo completado por un usuario con el siguiente perfil:",
+        "name": "Nombre",
+        "profession": "Profesión",
+        "role": "Rol",
+        "description": "Descripción",
+        "outro": "Por favor usa este contexto para proporcionar sugerencias de campos y validaciones más relevantes y adaptadas.",
+    },
+}
+
+
 def append_profile_context(base_prompt: str, profile: Profile = None, language: str = "en") -> str:
     if not profile:
         return base_prompt
 
     desc = profile.description if profile.description else "N/A"
     lang = language.lower() if language else "en"
+    labels = _PROFILE_LABELS.get(lang, _PROFILE_LABELS["en"])
 
-    if lang == "es":
-        profile_context = (
-            "=== CONTEXTO DEL PERFIL DE USUARIO ===\n"
-            "El formulario está siendo completado por un usuario con el siguiente perfil:\n"
-            f"- Nombre: {profile.name}\n"
-            f"- Profesión: {profile.profession}\n"
-            f"- Rol: {profile.role}\n"
-            f"- Descripción: {desc}\n"
-        )
-        if profile.custom_fields:
-            for key, value in profile.custom_fields.items():
-                profile_context += f"- {key.capitalize()}: {value}\n"
-        profile_context += "\nPor favor usa este contexto para proporcionar sugerencias de campos y validaciones más relevantes y adaptadas.\n\n"
-    else:
-        profile_context = (
-            "=== USER PROFILE CONTEXT ===\n"
-            "The form is being filled out by a user with the following profile:\n"
-            f"- Name: {profile.name}\n"
-            f"- Profession: {profile.profession}\n"
-            f"- Role: {profile.role}\n"
-            f"- Description: {desc}\n"
-        )
-        if profile.custom_fields:
-            for key, value in profile.custom_fields.items():
-                profile_context += f"- {key.capitalize()}: {value}\n"
-        profile_context += "\nPlease use this context to provide more relevant and tailored field suggestions and validations.\n\n"
+    profile_context = (
+        f"{labels['header']}\n"
+        f"{labels['intro']}\n"
+        f"- {labels['name']}: {profile.name}\n"
+        f"- {labels['profession']}: {profile.profession}\n"
+        f"- {labels['role']}: {profile.role}\n"
+        f"- {labels['description']}: {desc}\n"
+    )
+    if profile.custom_fields:
+        for key, value in profile.custom_fields.items():
+            profile_context += f"- {key.capitalize()}: {value}\n"
+    profile_context += f"\n{labels['outro']}\n\n"
 
     return profile_context + base_prompt
 

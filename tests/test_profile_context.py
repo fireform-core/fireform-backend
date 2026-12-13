@@ -55,7 +55,7 @@ def _async_fill(client, ids, **body):
         resp = client.post(f"{API_PREFIX}/forms/jobs", json={"template_ids": [ids[0]], "input_id": ids[1], **body})
     assert resp.status_code == 200, resp.json()
     args = task.apply_async.call_args.args[0]
-    return args[5] if len(args) > 5 else None
+    return args[6] if len(args) > 6 else None
 
 
 def test_sync_fill_uses_profile_when_enabled(client, ids, saved_profile):
@@ -98,7 +98,7 @@ def test_task_hands_queued_profile_to_filler(db, ids):
             patch("app.tasks.fill.get_session", lambda: iter([Session(db.get_bind())])),
             patch("app.services.form.filler.fill") as fill,
         ):
-            fill_form_task.run(ids[0], "Fire", ids[1], None, None, PROFILE)
+            fill_form_task.run(ids[0], "Fire", ids[1], None, None, "en", PROFILE)
     finally:
         fill_form_task.pop_request()
 

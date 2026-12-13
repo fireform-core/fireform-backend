@@ -254,7 +254,7 @@ transcribe:
               audio:
                 type: string
                 format: binary
-                description: Recorded audio (e.g. webm, wav). Max 500 MB.
+                description: Recorded audio (wav, mp3, m4a, ogg or webm, by file extension). Max 500 MB.
     responses:
       "200":
         description: Transcribed text
@@ -276,6 +276,22 @@ transcribe:
               detail:
                 max_size_bytes: 524288000
                 received_size_bytes: 524288001
+      "415":
+        description: The file's extension is not a supported audio format
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+            example:
+              error_code: "UNSUPPORTED_FORMAT"
+              message: "Audio format not supported. Accepted formats: wav, mp3, m4a, ogg, webm"
+              detail:
+                accepted_formats:
+                  - wav
+                  - mp3
+                  - m4a
+                  - ogg
+                  - webm
       "502":
         description: Whisper returned an error
         content:

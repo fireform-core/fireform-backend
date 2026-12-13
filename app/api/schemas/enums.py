@@ -118,6 +118,7 @@ class OutputFormat(str, Enum):
 
 class LLMProvider(str, Enum):
     ollama = "ollama"
+    llama_cpp = "llama_cpp"
     openai = "openai"
     gemini = "gemini"
     anthropic = "anthropic"
@@ -128,3 +129,8 @@ class HealthState(str, Enum):
     healthy = "healthy"
     degraded = "degraded"
     unhealthy = "unhealthy"
+
+
+class SupportedLanguage(str, Enum):
+    en = "en"
+    es = "es"

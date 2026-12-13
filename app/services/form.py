@@ -47,6 +47,7 @@ class FormService:
         input_text: str | None = None,
         provider: LLMProvider | None = None,
         model: str | None = None,
+        language: str = "en",
         include_profile_context: bool = False,
     ) -> FormSubmission:
         # Before anything is stored, so a bad pick leaves no stray input behind
@@ -74,8 +75,15 @@ class FormService:
             raise AppError("Either input_id or input_text is required", status_code=422, error_code="VALIDATION_ERROR")
         profile = get_current_profile(session) if include_profile_context else None
         return self.fill_and_persist(
-            session, template, transcript, input_id, choice.model, choice.provider,
-            registry=registry, profile=profile,
+            session,
+            template,
+            transcript,
+            input_id,
+            choice.model,
+            choice.provider,
+            registry=registry,
+            language=language,
+            profile=profile,
         )
 
     def fill_and_persist(
@@ -87,6 +95,7 @@ class FormService:
         model: str | None = None,
         provider: LLMProvider | None = None,
         registry=None,
+        language: str = "en",
         profile: Profile | None = None,
     ) -> FormSubmission:
         registry = registry or llm.effective_registry(session)
@@ -119,6 +128,7 @@ class FormService:
             model=model,
             description=template.description,
             registry=registry,
+            language=language,
             profile=profile,
         )
 

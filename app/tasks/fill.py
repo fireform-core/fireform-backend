@@ -22,6 +22,7 @@ def fill_form_task(
     input_id_str: str,
     model: str | None = None,
     provider: str | None = None,
+    language: str = "en",
     profile: dict | None = None,
 ):
     session = next(get_session())
@@ -40,7 +41,13 @@ def fill_form_task(
             raise ValueError(f"Template {template_id} not found")
 
         submission = FormService().fill_and_persist(
-            session, template, input_text, UUID(input_id_str), model, provider,
+            session,
+            template,
+            input_text,
+            UUID(input_id_str),
+            model,
+            provider,
+            language=language,
             profile=Profile(**profile) if profile else None,
         )
 

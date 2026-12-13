@@ -97,6 +97,7 @@ LLMProvider:
   type: string
   enum:
     - ollama
+    - llama_cpp
     - openai
     - gemini
     - anthropic
@@ -118,3 +119,11 @@ HealthState:
     - degraded
     - unhealthy
   description: Health status of a system component or the overall system
+
+SupportedLanguage:
+  type: string
+  enum:
+    - en
+    - es
+  default: en
+  description: Target language for prompt generation and form filling

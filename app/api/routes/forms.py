@@ -3,7 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, File, UploadFile, Query, Request
 from sqlmodel import Session
 
-from app.api.deps import get_db, verify_api_key
+from app.api.deps import check_audio_format, get_db, verify_api_key
 from app.api.schemas.forms import (
     FormFill,
     FormFillResponse,
@@ -11,7 +11,7 @@ from app.api.schemas.forms import (
     TranscriptionResponse,
 )
 from app.core import paths
-from app.core.config import RETENTION_PERIOD_DAYS
+from app.core.config import AUDIO_CONTENT_TYPES, RETENTION_PERIOD_DAYS
 from app.services import llm
 from app.services.whisper import call_whisper_asr
 from app.core.errors.base import AppError
@@ -42,6 +42,7 @@ def fill_form(request: Request, form: FormFill, db: Session = Depends(get_db)):
             input_text=form.input_text,
             provider=form.provider,
             model=form.model,
+            language=form.language.value if hasattr(form.language, "value") else str(form.language),
             include_profile_context=form.include_profile_context,
         )
         return FormFillResponse(
@@ -83,6 +84,9 @@ def transcribe(audio: UploadFile = File(...)):
     audio is streamed straight through to the local STT service and never
     persisted — no PII leaves the machine.
     """
+    # Reject non-audio files here, otherwise Whisper fails to decode them and
+    # the client gets a 502 for what is its own mistake.
+    ext = check_audio_format(audio.filename)
     if audio.size is not None and audio.size > _MAX_AUDIO_BYTES:
         raise AppError(
             "Audio file exceeds maximum size of 500MB",
@@ -101,8 +105,8 @@ def transcribe(audio: UploadFile = File(...)):
     try:
         text = call_whisper_asr(
             content,
-            audio.filename or "audio.wav",
-            audio.content_type or "audio/wav",
+            audio.filename,
+            audio.content_type or AUDIO_CONTENT_TYPES[ext],
         )
     except ConnectionError as exc:
         raise AppError(str(exc), status_code=503, error_code="STT_UNAVAILABLE")

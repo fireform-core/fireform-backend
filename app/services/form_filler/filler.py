@@ -42,41 +42,48 @@ PROMPT_ES = get_base_prompt("es")
 PROMPT = PROMPT_EN
 
 
-def append_profile_context(base_prompt: str, profile: Profile = None, language: str = "en") -> str:
+# The profile is the person filling out the form, so it only answers the
+# "Prepared by" fields. Placed at the top as general context, the model put it
+# into contact tables and assignments instead (see #770).
+_PREPARER_TEXT = {
+    "en": {
+        "rule": (
+            "13. The <form_preparer> block is the person filling out this form. Use it only for "
+            "'Prepared by' name and position/title fields, and only when the narrative does not name who "
+            "prepared the form. Never put this person in any table, contact list, assignment or other field. "
+            "All other fields still come only from the narrative."
+        ),
+        "name": "Name",
+        "position": "Position/Title",
+    },
+    "es": {
+        "rule": (
+            "13. El bloque <form_preparer> es la persona que está llenando este formulario. Úsalo solo para "
+            "los campos de nombre y cargo/título de 'Preparado por', y solo cuando la narrativa no indique "
+            "quién preparó el formulario. Nunca pongas a esta persona en ninguna tabla, lista de contactos, "
+            "asignación u otro campo. Todos los demás campos siguen saliendo únicamente de la narrativa."
+        ),
+        "name": "Nombre",
+        "position": "Cargo/Título",
+    },
+}
+
+
+def append_profile_context(prompt: str, profile: Profile = None, language: str = "en") -> str:
+    """Add the profile as the form's preparer: a rule after the others and a
+    block right before the narrative. Only the name and role are sent."""
     if not profile:
-        return base_prompt
+        return prompt
 
-    desc = profile.description if profile.description else "N/A"
-    lang = language.lower() if language else "en"
-
-    if lang == "es":
-        profile_context = (
-            "=== CONTEXTO DEL PERFIL DE USUARIO ===\n"
-            "El formulario está siendo completado por un usuario con el siguiente perfil:\n"
-            f"- Nombre: {profile.name}\n"
-            f"- Profesión: {profile.profession}\n"
-            f"- Rol: {profile.role}\n"
-            f"- Descripción: {desc}\n"
-        )
-        if profile.custom_fields:
-            for key, value in profile.custom_fields.items():
-                profile_context += f"- {key.capitalize()}: {value}\n"
-        profile_context += "\nPor favor usa este contexto para proporcionar sugerencias de campos y validaciones más relevantes y adaptadas.\n\n"
-    else:
-        profile_context = (
-            "=== USER PROFILE CONTEXT ===\n"
-            "The form is being filled out by a user with the following profile:\n"
-            f"- Name: {profile.name}\n"
-            f"- Profession: {profile.profession}\n"
-            f"- Role: {profile.role}\n"
-            f"- Description: {desc}\n"
-        )
-        if profile.custom_fields:
-            for key, value in profile.custom_fields.items():
-                profile_context += f"- {key.capitalize()}: {value}\n"
-        profile_context += "\nPlease use this context to provide more relevant and tailored field suggestions and validations.\n\n"
-
-    return profile_context + base_prompt
+    text = _PREPARER_TEXT.get((language or "en").lower(), _PREPARER_TEXT["en"])
+    block = (
+        "<form_preparer>\n"
+        f"{text['name']}: {profile.name}\n"
+        f"{text['position']}: {profile.role}\n"
+        "</form_preparer>\n\n"
+    )
+    prompt = prompt.replace("</rules>", f"{text['rule']}\n</rules>", 1)
+    return prompt.replace("<incident_narrative>", block + "<incident_narrative>", 1)
 
 
 def fill(

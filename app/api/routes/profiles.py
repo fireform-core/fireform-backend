@@ -6,6 +6,7 @@ from sqlmodel import Session, select
 
 from app.api.deps import get_db
 from app.api.schemas.profiles import ProfileCreate, ProfileResponse, ProfileUpdate
+from app.db.repositories import get_current_profile as current_profile
 from app.models.models import Profile
 
 router = APIRouter(prefix="/profiles", tags=["Profiles"])
@@ -13,7 +14,7 @@ router = APIRouter(prefix="/profiles", tags=["Profiles"])
 
 @router.get("/", response_model=ProfileResponse | None)
 def get_current_profile(db: Session = Depends(get_db)):
-    return db.exec(select(Profile).order_by(Profile.updated_at.desc())).first()
+    return current_profile(db)
 
 
 @router.post("/", response_model=ProfileResponse, status_code=201)

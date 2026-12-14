@@ -72,7 +72,12 @@ def test_sync_fill_works_without_a_saved_profile(client, ids):
 
 
 def test_async_fill_queues_profile_when_enabled(client, ids, saved_profile):
-    assert _async_fill(client, ids, include_profile_context=True) == PROFILE
+    # Only what the filler reads goes on the queue
+    assert _async_fill(client, ids, include_profile_context=True) == {
+        "name": "Test User",
+        "role": "Fire Captain",
+        "custom_fields": {"station": "Station 4"},
+    }
 
 
 @pytest.mark.parametrize("body", [{}, {"include_profile_context": False}])
@@ -98,7 +103,8 @@ def test_task_hands_queued_profile_to_filler(db, ids):
             patch("app.tasks.fill.get_session", lambda: iter([Session(db.get_bind())])),
             patch("app.services.form.filler.fill") as fill,
         ):
-            fill_form_task.run(ids[0], "Fire", ids[1], None, None, "en", PROFILE)
+            queued = {"name": "Test User", "role": "Fire Captain", "custom_fields": {"station": "Station 4"}}
+            fill_form_task.run(ids[0], "Fire", ids[1], None, None, "en", queued)
     finally:
         fill_form_task.pop_request()
 

@@ -58,7 +58,7 @@ def submit_async_form_fill(form: AsyncFormFill, db: Session = Depends(get_db)):
     # Read once, so every job in the batch fills with the same profile
     profile = get_current_profile(db) if form.include_profile_context else None
     profile_data = (
-        profile.model_dump(include={"name", "role", "custom_fields"})
+        profile.model_dump(include={"name", "role"})
         if profile
         else None
     )

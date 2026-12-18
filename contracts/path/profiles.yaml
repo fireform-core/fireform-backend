@@ -3,6 +3,73 @@
 # POST  /api/v1/profiles/
 # GET   /api/v1/profiles/{profile_id}
 # PATCH /api/v1/profiles/{profile_id}
+# GET   /api/v1/profiles/signing-certificate
+# GET   /api/v1/profiles/signing-certificate/os
+# POST  /api/v1/profiles/signing-certificate/os
+# DELETE /api/v1/profiles/signing-certificate
+
+signing_certificate:
+  get:
+    operationId: getSigningCertificate
+    summary: Get the configured PDF signing certificate status
+    tags:
+      - profiles
+    responses:
+      "200":
+        description: Signing certificate status
+        content:
+          application/json:
+            schema:
+              type: object
+  delete:
+    operationId: deleteSigningCertificate
+    summary: Remove the configured PDF signing certificate
+    tags:
+      - profiles
+    responses:
+      "200":
+        description: Certificate configuration deleted
+        content:
+          application/json:
+            schema:
+              type: object
+
+signing_certificate_os:
+  get:
+    operationId: listOSSigningCertificates
+    summary: List certificates available in the OS certificate store
+    tags:
+      - profiles
+    responses:
+      "200":
+        description: Available OS certificates
+        content:
+          application/json:
+            schema:
+              type: object
+  post:
+    operationId: selectOSSigningCertificate
+    summary: Select an OS certificate for PDF signing
+    tags:
+      - profiles
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - fingerprint
+            properties:
+              fingerprint:
+                type: string
+    responses:
+      "200":
+        description: Updated signing certificate status
+        content:
+          application/json:
+            schema:
+              type: object
 
 profiles:
   get:

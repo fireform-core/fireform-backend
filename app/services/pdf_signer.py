@@ -177,6 +177,10 @@ def _find_target_signature_field(
 
 def sign_pdf_if_configured(pdf_path: str | Path) -> bool:
     """Cryptographically sign pdf_path using the selected OS certificate, if configured."""
+    target_path = Path(pdf_path)
+    if not target_path.is_file():
+        return False
+
     meta_file = _meta_path()
     if not meta_file.is_file():
         return False
@@ -195,7 +199,6 @@ def sign_pdf_if_configured(pdf_path: str | Path) -> bool:
         )
     signer = OSStoreSigner(fingerprint, cert_der)
 
-    target_path = Path(pdf_path)
     field_name, is_existing_sig, location = _find_target_signature_field(target_path)
 
     with tempfile.NamedTemporaryFile(

@@ -3,6 +3,8 @@
 venv
 .venv
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 .vscode
 node_modules/

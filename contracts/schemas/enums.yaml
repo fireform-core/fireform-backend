@@ -97,6 +97,7 @@ LLMProvider:
   type: string
   enum:
     - ollama
+    - llama_cpp
     - openai
     - gemini
     - anthropic
@@ -124,5 +125,6 @@ SupportedLanguage:
   enum:
     - en
     - es
+    - ca
   default: en
   description: Target language for prompt generation and form filling

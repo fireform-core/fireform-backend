@@ -6,6 +6,7 @@ the benchmark PDFs has a radio group, so those tests write a small form instead.
 """
 
 import json
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -189,8 +190,11 @@ def test_radio_group_answered_off_stays_unselected(tmp_path):
 def test_get_base_prompt_languages():
     en_prompt = filler.get_base_prompt("en")
     es_prompt = filler.get_base_prompt("es")
+    ca_prompt = filler.get_base_prompt("ca")
     assert "FEMA ICS" in en_prompt
     assert "motor de llenado" in es_prompt
+    assert "motor d'emplenament" in ca_prompt
+    assert filler.PROMPT_CA == ca_prompt
     # Default fallback to en
     assert filler.get_base_prompt("unsupported") == en_prompt
 
@@ -201,16 +205,39 @@ def test_build_prompt_multilingual():
     prompt_en = filler.build_prompt("Narrative", schema, "Desc", profile, language="en")
     assert "<template_description>\nDesc\n</template_description>" in prompt_en
     assert "<incident_narrative>\nNarrative\n</incident_narrative>" in prompt_en
-    assert "=== USER PROFILE CONTEXT ===" in prompt_en
-    assert "- Name: Chief Smith" in prompt_en
-    assert filler.PROMPT_EN.rstrip() in prompt_en
+    assert "<form_preparer>\nName: Chief Smith\nPosition/Title: IC\n</form_preparer>\n\n<incident_narrative>" in prompt_en
+    assert "13. The <form_preparer> block" in prompt_en
+    assert prompt_en.startswith(filler.PROMPT_EN.split("<rules>")[0])
 
     prompt_es = filler.build_prompt("Narrativa", schema, "Desc", profile, language="es")
     assert "<template_description>\nDesc\n</template_description>" in prompt_es
     assert "<incident_narrative>\nNarrativa\n</incident_narrative>" in prompt_es
-    assert "=== CONTEXTO DEL PERFIL DE USUARIO ===" in prompt_es
-    assert "- Nombre: Chief Smith" in prompt_es
-    assert filler.PROMPT_ES.rstrip() in prompt_es
+    assert "<form_preparer>\nNombre: Chief Smith\nCargo/Título: IC\n</form_preparer>\n\n<incident_narrative>" in prompt_es
+    assert "13. El bloque <form_preparer>" in prompt_es
+    assert prompt_es.startswith(filler.PROMPT_ES.split("<rules>")[0])
+
+    prompt_ca = filler.build_prompt("Narrativa", schema, "Desc", profile, language="ca")
+    assert "<template_description>\nDesc\n</template_description>" in prompt_ca
+    assert "<incident_narrative>\nNarrativa\n</incident_narrative>" in prompt_ca
+    assert "<form_preparer>\nNom: Chief Smith\nCàrrec/Títol: IC\n</form_preparer>\n\n<incident_narrative>" in prompt_ca
+    assert "13. El bloc <form_preparer>" in prompt_ca
+    assert prompt_ca.startswith(filler.PROMPT_CA.split("<rules>")[0])
+
+
+def test_build_prompt_without_profile_is_unchanged():
+    schema = {"properties": {"Incident_Name": {"type": "string"}}}
+    prompt = filler.build_prompt("Narrative", schema, "Desc", None)
+
+    assert "form_preparer" not in prompt
+    assert prompt.startswith(filler.PROMPT_EN.rstrip())
+
+
+def test_preparer_rule_follows_the_last_base_rule():
+    # The preparer rule is numbered 13; a new base rule must renumber it
+    for language in ("en", "es", "ca"):
+        rules = filler.get_base_prompt(language).split("<rules>")[1].split("</rules>")[0]
+        last = [line for line in rules.splitlines() if line.strip()][-1]
+        assert last.startswith("12. "), language
 
 
 def test_fill_passes_language_to_call_model(tmp_path):
@@ -224,4 +251,28 @@ def test_fill_passes_language_to_call_model(tmp_path):
     prompt, schema, model, provider = call.call_args.args
     assert "<incident_narrative>\nNarrativa en español.\n</incident_narrative>" in prompt
     assert prompt.startswith(filler.PROMPT_ES.rstrip())
+
+
+def test_fill_passes_catalan_to_call_model(tmp_path):
+    pdf_path = _radio_form(tmp_path / "radio.pdf")
+    out_path = tmp_path / "filled.pdf"
+    answer = {"Name": "Jordi Puig"}
+
+    with patch.object(filler, "call_model", return_value=json.dumps(answer)) as call:
+        filler.fill(pdf_path, "Narrativa en català.", str(out_path), language="ca")
+
+    prompt, schema, model, provider = call.call_args.args
+    assert "<incident_narrative>\nNarrativa en català.\n</incident_narrative>" in prompt
+    assert prompt.startswith(filler.PROMPT_CA.rstrip())
+
+
+def test_every_supported_language_has_a_prompt_and_preparer_text():
+    # Adding a language to SupportedLanguage needs its prompt file and preparer wording
+    from app.api.schemas.enums import SupportedLanguage
+
+    for language in SupportedLanguage:
+        prompt_file = os.path.join(filler._PROMPT_DIR, f"prompt_{language.value}.txt")
+        assert os.path.isfile(prompt_file), language.value
+        assert language.value in filler._PREPARER_TEXT, language.value
+        assert set(filler._PREPARER_TEXT[language.value]) == set(filler._PREPARER_TEXT["en"]), language.value
 

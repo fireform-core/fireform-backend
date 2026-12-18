@@ -12,7 +12,7 @@ from sqlmodel import select
 
 from app.core.celery import celery_app
 from app.core.config import DATA_DIR, RETENTION_PERIOD_DAYS
-from app.core.paths import PROJECT_ROOT
+from app.core.paths import PROJECT_ROOT, resolve_relative_path
 from app.db.database import get_session
 from app.db.repositories import delete_form_submission
 from app.models import FormSubmission
@@ -25,7 +25,7 @@ def _safe_delete_file(file_path: str) -> bool:
     try:
         candidate = Path(file_path)
         if not candidate.is_absolute():
-            candidate = (PROJECT_ROOT / candidate).resolve()
+            candidate = resolve_relative_path(candidate)
         else:
             candidate = candidate.resolve()
 

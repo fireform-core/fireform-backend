@@ -338,6 +338,33 @@ class TestFormEndpoints:
         assert call_kwargs["pdf_path"] == str(pdf_file)
         assert call_kwargs["narrative"] == "The employee is John Doe, email jdoe@ucsc.edu"
 
+    def test_fill_form_with_language_catalan(self, client, mock_controller, db, tmp_path, monkeypatch):
+        monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
+        pdf_file = tmp_path / "employee.pdf"
+        pdf_file.write_bytes(b"%PDF-1.4 fake")
+        tpl_id = self._seed_template_at(client, str(pdf_file.relative_to(tmp_path)))
+        input_id = self._seed_input(db)
+
+        resp = client.post(f"{API_PREFIX}/forms/fill", json={
+            "template_id": tpl_id,
+            "input_id": str(input_id),
+            "language": "ca",
+        })
+        assert resp.status_code == 200
+        call_kwargs = mock_controller["mock_fill"].call_args.kwargs
+        assert call_kwargs["language"] == "ca"
+        assert call_kwargs["pdf_path"] == str(pdf_file)
+
+    def test_fill_form_rejects_unsupported_language(self, client, mock_controller, db):
+        input_id = self._seed_input(db)
+        resp = client.post(f"{API_PREFIX}/forms/fill", json={
+            "template_id": 1,
+            "input_id": str(input_id),
+            "language": "fr",
+        })
+        assert resp.status_code == 422
+        mock_controller["mock_fill"].assert_not_called()
+
     def test_fill_form_with_direct_input_text(self, client, mock_controller, db, tmp_path, monkeypatch):
         monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
         pdf_file = tmp_path / "employee.pdf"
@@ -598,6 +625,40 @@ class TestFormEndpoints:
         assert body["error_code"] == "FILE_TOO_LARGE"
         assert body["detail"]["max_size_bytes"] == 5
         assert body["detail"]["received_size_bytes"] == 8
+
+    def test_transcribe_unsupported_format_rejected(self, client, monkeypatch):
+        """A non-audio file is rejected with 415 before reaching whisper, not a 502."""
+        import io
+
+        def fake_whisper(*args, **kwargs):
+            raise AssertionError("whisper should not be called")
+
+        monkeypatch.setattr("app.api.routes.forms.call_whisper_asr", fake_whisper)
+
+        upload = ("audio", ("notes.txt", io.BytesIO(b"not audio"), "text/plain"))
+        resp = client.post(f"{API_PREFIX}/forms/transcribe", files=[upload])
+        assert resp.status_code == 415
+        body = resp.json()
+        assert body["error_code"] == "UNSUPPORTED_FORMAT"
+        assert "webm" in body["detail"]["accepted_formats"]
+
+    def test_transcribe_accepts_webm(self, client, monkeypatch):
+        """A .webm recording, which the Fill Form microphone sends, passes the format check."""
+        import io
+
+        captured = {}
+
+        def fake_whisper(content, filename, content_type):
+            captured["filename"] = filename
+            return "engine two on scene"
+
+        monkeypatch.setattr("app.api.routes.forms.call_whisper_asr", fake_whisper)
+
+        audio = ("audio", ("recording.webm", io.BytesIO(b"webmdata"), "audio/webm"))
+        resp = client.post(f"{API_PREFIX}/forms/transcribe", files=[audio])
+        assert resp.status_code == 200
+        assert resp.json()["text"] == "engine two on scene"
+        assert captured["filename"] == "recording.webm"
 
 
 # ═══════════════════════════════════════════════════════════════════════════

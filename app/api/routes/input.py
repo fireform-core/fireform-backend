@@ -1,12 +1,11 @@
 from datetime import date
-from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.exceptions import RequestValidationError
 from sqlmodel import Session
 
-from app.api.deps import get_db
+from app.api.deps import check_audio_format, get_db
 from app.api.schemas.enums import InputStatus
 from app.api.schemas.input import (
     InputRecordResponse,
@@ -15,8 +14,6 @@ from app.api.schemas.input import (
     VoiceInputResponse,
 )
 from app.core.config import (
-    ALLOWED_AUDIO_EXTENSIONS,
-    AUDIO_CONTENT_TYPES,
     ESTIMATED_TRANSCRIPTION_SECONDS,
     INPUT_POLL_INTERVAL_SECONDS,
 )
@@ -41,14 +38,7 @@ def submit_voice_input(
 ):
     # 415 — format check (HTTP concern, before any I/O)
     filename = audio_file.filename or ""
-    ext = Path(filename).suffix.lstrip(".").lower()
-    if not ext or ext not in ALLOWED_AUDIO_EXTENSIONS:
-        raise AppError(
-            "Audio format not supported. Accepted formats: wav, mp3, m4a, ogg, webm",
-            status_code=415,
-            error_code="UNSUPPORTED_FORMAT",
-            detail={"accepted_formats": list(AUDIO_CONTENT_TYPES)},
-        )
+    ext = check_audio_format(filename)
 
     # 413 — size check: fast path via Content-Length (no read), fallback via len(bytes)
     if audio_file.size is not None and audio_file.size > _MAX_AUDIO_BYTES:

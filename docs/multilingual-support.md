@@ -1,6 +1,6 @@
-# Multilingual Support (English & Spanish)
+# Multilingual Support (English, Spanish & Catalan)
 
-FireForm supports multiple languages across the user interface and the underlying AI form-filling pipeline (Issue #744). This document details model capabilities, prompt localization architecture, and developer guidelines.
+FireForm supports multiple languages across the user interface and the underlying AI form-filling pipeline (Issue #744; Catalan added in #782). This document details model capabilities, prompt localization architecture, and developer guidelines.
 
 ---
 
@@ -25,16 +25,16 @@ Multilingual operation spans two integrated dimensions:
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                       FireForm Frontend                     │
-│  - UI Language Switcher in Settings (English / Español)     │
+│  - UI Language Switcher in Settings (EN / ES / CA)          │
 │  - Type-safe i18n localization dictionary                   │
-│  - Sends `language: "en" | "es"` in fill requests           │
+│  - Sends `language: "en" | "es" | "ca"` in fill requests    │
 └──────────────────────────────┬──────────────────────────────┘
                                │ HTTP POST /api/v1/forms/fill
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                    FireForm Backend (FastAPI)               │
 │  - FormFill / AsyncFormFill schema accepts `language`       │
-│  - Selects localized prompt (prompt.txt / prompt_es.txt)     │
+│  - Selects localized prompt (prompts/prompt_<lang>.txt)     │
 │  - Adapts User Profile context to target language           │
 │  - Serializes Weather & Region context in target language   │
 │  - Preserves exact PDF widget schema keys & types           │
@@ -50,11 +50,11 @@ Multilingual operation spans two integrated dimensions:
 
 ### 2.1 Prompt Engineering Strategy
 - **Schema Key Preservation**: Form field names and schema keys are invariant. Even when filling forms in Spanish, the JSON keys match the PDF widget field names exactly.
-- **Value Extraction**: Narrative summaries, incident descriptions, and textual values are extracted in the target language (`es` or `en`).
+- **Value Extraction**: Narrative summaries, incident descriptions, and textual values are extracted in the target language (`en`, `es` or `ca`).
 - **Boolean / Checkbox Consistency**: Checkbox rules remain strictly mapped (`Yes` / `Off`) to maintain compatibility with `pypdf` widget appearance states.
 
 ### 2.2 Context Adaptation
-- **User Profile Context**: When user profiles are included, section headers and field labels (`Name`, `Role`, `Description`) adapt to the selected language (`Nombre`, `Rol`, `Descripción`).
+- **User Profile Context**: When `include_profile_context` is set, the profile is added as the form's preparer (see `docs/PROFILE_CONTEXT.md`). The extra prompt rule and the `<form_preparer>` labels are localized per language in `_PREPARER_TEXT` (`filler.py`): `Name` / `Position/Title`, `Nombre` / `Cargo/Título`, `Nom` / `Càrrec/Títol`.
 - **Weather Intelligence**: Hourly weather metrics (temperature, relative humidity, precipitation, wind speed) format with localized units and Spanish/English metric names.
 - **Geocoding / ZIP Code**: Nominatim address lookup parses queries in either language, extracting postal codes and place names.
 
@@ -68,6 +68,15 @@ Multilingual operation spans two integrated dimensions:
   "template_id": 1,
   "input_text": "El motor 4 respondió a un incendio estructural en Calle Mayor. Fuego contenido en cocina.",
   "language": "es"
+}
+```
+
+Catalan:
+```json
+{
+  "template_id": 1,
+  "input_text": "L'autobomba 4 va respondre a un incendi estructural al carrer Major. El foc es va contenir a la cuina.",
+  "language": "ca"
 }
 ```
 
@@ -86,6 +95,9 @@ Multilingual operation spans two integrated dimensions:
 
 To introduce a new language (e.g., French `fr`):
 1. Add the language code to `SupportedLanguage` in `app/api/schemas/enums.py`.
-2. Add a localized prompt file under `app/services/form_filler/prompts/prompt_<lang>.txt`.
-3. Add locale dictionary in `fireform-frontend/src/renderer/lib/i18n/locales/<lang>.ts`.
-4. Update `contracts/schemas/enums.yaml`.
+2. Add a localized prompt file under `app/services/form_filler/prompts/prompt_<lang>.txt`. Keep the same 12 numbered rules: the profile rule is appended as rule 13.
+3. Add the language to `_PREPARER_TEXT` in `app/services/form_filler/filler.py` (rule 13 plus the `name` / `position` labels).
+4. Update `contracts/schemas/enums.yaml` and the `language` descriptions in `contracts/schemas/form-record.yaml`.
+5. Frontend: add `locales/<lang>.ts`, the language code to `SUPPORTED_LANGUAGES`, and its entries in the language label and date-locale maps.
+
+`tests/test_form_filler.py::test_every_supported_language_has_a_prompt_and_preparer_text` fails if step 2 or 3 is missing.

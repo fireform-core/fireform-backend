@@ -79,13 +79,11 @@ def test_profile_patch_allows_null_optional_fields(client: TestClient):
 
 
 def test_append_profile_context():
-    """Unit test to ensure the LLM prompt is correctly formatted with profile data."""
-    base_prompt = "Extract the incident details."
-    
-    # 1. Test fallback when no profile is provided
+    """The profile becomes the form's preparer, after the rules and before the narrative."""
+    base_prompt = "<rules>\n1. Extract values ONLY from the narrative.\n</rules>\n\n<incident_narrative>\nFire\n</incident_narrative>"
+
     assert append_profile_context(base_prompt, None) == base_prompt
-    
-    # 2. Test context injection with a valid profile
+
     mock_profile = Profile(
         name="John Smith",
         profession="Paramedic",
@@ -93,17 +91,12 @@ def test_append_profile_context():
         description="Night shift supervisor",
         custom_fields={"certification": "ALS", "unit": "Medic 9"}
     )
-    
+
     result_prompt = append_profile_context(base_prompt, mock_profile)
-    
-    # Verify core fields were injected
-    assert "Name: John Smith" in result_prompt
-    assert "Profession: Paramedic" in result_prompt
-    assert "Role: Lead Medic" in result_prompt
-    
-    # Verify custom fields were injected and capitalized properly
-    assert "Certification: ALS" in result_prompt
-    assert "Unit: Medic 9" in result_prompt
-    
-    # Verify the original prompt is still at the end
-    assert result_prompt.endswith(base_prompt)
+
+    assert "13. The <form_preparer> block is the person filling out this form." in result_prompt
+    assert result_prompt.index("13. The <form_preparer>") < result_prompt.index("</rules>")
+    assert "<form_preparer>\nName: John Smith\nPosition/Title: Lead Medic\n</form_preparer>\n\n<incident_narrative>" in result_prompt
+    # Only what "Prepared by" needs is sent
+    for unused in ("Paramedic", "Night shift supervisor", "ALS", "Medic 9"):
+        assert unused not in result_prompt

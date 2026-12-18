@@ -30,7 +30,7 @@ def _extract_pdf_fields(pdf_path: str) -> list[dict] | None:
         from pdfrw import PdfReader
         candidate = Path(pdf_path)
         if not candidate.is_absolute():
-            candidate = (paths.PROJECT_ROOT / candidate).resolve()
+            candidate = paths.resolve_relative_path(candidate)
         pdf = PdfReader(str(candidate))
         fields: list[dict] = []
         for page in pdf.pages:

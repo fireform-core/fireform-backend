@@ -22,6 +22,7 @@ from app.models.models import Profile
 from app.services import llm
 from app.services.form_filler import filler
 from app.services.input import InputService
+from app.services.pdf_signer import sign_pdf_if_configured
 
 _STOPWORDS = {
     "the", "and", "a", "of", "to", "in", "is", "that", "it", "was", "for", "on",
@@ -131,6 +132,7 @@ class FormService:
             language=language,
             profile=profile,
         )
+        sign_pdf_if_configured(out_target)
 
         relative_out = paths.make_storable_path(out_target)
 

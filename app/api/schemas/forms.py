@@ -21,6 +21,7 @@ class FormFillResponse(BaseModel):
     input_text: str
     output_pdf_path: str
     values: dict | None = None
+    signing_warning: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

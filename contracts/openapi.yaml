@@ -120,6 +120,10 @@ paths:
     $ref: "path/profiles.yaml#/profiles"
   /api/v1/profiles/{profile_id}:
     $ref: "path/profiles.yaml#/profile_by_id"
+  /api/v1/profiles/signing-certificate:
+    $ref: "path/profiles.yaml#/signing_certificate"
+  /api/v1/profiles/signing-certificate/os:
+    $ref: "path/profiles.yaml#/signing_certificate_os"
 
 components:
   securitySchemes:

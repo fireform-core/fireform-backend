@@ -1,3 +1,4 @@
+import logging
 import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -22,6 +23,9 @@ from app.models.models import Profile
 from app.services import llm
 from app.services.form_filler import filler
 from app.services.input import InputService
+from app.services.pdf_signer import sign_pdf_if_configured
+
+logger = logging.getLogger(__name__)
 
 _STOPWORDS = {
     "the", "and", "a", "of", "to", "in", "is", "that", "it", "was", "for", "on",
@@ -131,6 +135,16 @@ class FormService:
             language=language,
             profile=profile,
         )
+        signing_warning: str | None = None
+        try:
+            sign_pdf_if_configured(out_target)
+        except Exception as exc:
+            logger.warning(
+                "PDF signing failed for %s; keeping unsigned PDF: %s",
+                out_target,
+                exc,
+            )
+            signing_warning = f"PDF was filled, but digital signing failed: {exc}"
 
         relative_out = paths.make_storable_path(out_target)
 
@@ -140,7 +154,10 @@ class FormService:
             input_text=transcript,
             output_pdf_path=relative_out,
         )
-        return create_form(session, submission)
+        created = create_form(session, submission)
+        if signing_warning is not None:
+            object.__setattr__(created, "_signing_warning", signing_warning)
+        return created
 
 
     def list_submissions(self, session: Session) -> list[dict]:

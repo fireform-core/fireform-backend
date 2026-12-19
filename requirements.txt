@@ -12,6 +12,7 @@ httpx
 numpy<2
 openai
 cryptography==50.0.2
+pyhanko>=0.38.0
 pypdf
 pdfplumber
 python-multipart

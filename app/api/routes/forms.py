@@ -50,6 +50,7 @@ def fill_form(request: Request, form: FormFill, db: Session = Depends(get_db)):
             template_id=submission.template_id,
             input_text=submission.input_text,
             output_pdf_path=submission.output_pdf_path,
+            signing_warning=getattr(submission, "_signing_warning", None),
         )
     except AppError:
         raise

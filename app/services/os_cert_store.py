@@ -10,6 +10,7 @@ from typing import Any
 
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.x509.oid import NameOID
 
 
@@ -46,6 +47,16 @@ def _cert_metadata_from_der(der_bytes: bytes) -> dict[str, Any]:
         "key_size_bytes": key_size_bytes,
         "der": der_bytes,
     }
+
+
+def _raw_ecdsa_to_der(raw_sig: bytes) -> bytes:
+    """Convert raw IEEE P1363 (r || s) ECDSA signature bytes to ASN.1 DER."""
+    if len(raw_sig) == 0 or len(raw_sig) % 2 != 0:
+        raise ValueError(f"Expected even-length raw ECDSA signature, got {len(raw_sig)} bytes")
+    half = len(raw_sig) // 2
+    r = int.from_bytes(raw_sig[:half], "big")
+    s = int.from_bytes(raw_sig[half:], "big")
+    return encode_dss_signature(r, s)
 
 
 # ---------------------------------------------------------------------------
@@ -396,7 +407,10 @@ if sys.platform == "win32":
                 )
                 if status != 0:
                     raise RuntimeError(f"NCryptSignHash failed (status=0x{status:08x})")
-                return ctypes.string_at(out_buf, out_len.value)
+                raw_sig = ctypes.string_at(out_buf, out_len.value)
+                if meta["key_type"] == "ec":
+                    return _raw_ecdsa_to_der(raw_sig)
+                return raw_sig
             finally:
                 if free_flag.value:
                     _ncrypt.NCryptFreeObject(hkey)

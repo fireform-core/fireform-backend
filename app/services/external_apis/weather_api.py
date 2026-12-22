@@ -3,6 +3,8 @@ import pandas as pd
 import requests_cache
 from retry_requests import retry
 
+from app.core.config import DATA_DIR
+
 # All supported hourly fields exposed by this service
 ALL_HOURLY_FIELDS = [
     "temperature_2m",
@@ -17,31 +19,47 @@ ALL_HOURLY_FIELDS = [
     "uv_index",
 ]
 
+WEATHER_CACHE_PATH = DATA_DIR / "weather_cache"
+
+
 class WeatherAPI:
     def __init__(self):
         pass
 
-    def get_weather(self, latitude: float, longitude: float, start_date: str, end_date: str, hourly_fields: list[str] | None = None):
+    def get_weather(
+        self,
+        latitude: float,
+        longitude: float,
+        start_date: str,
+        end_date: str,
+        hourly_fields: list[str] | None = None,
+    ):
         """
         Get weather data for a given latitude and longitude.
 
         Args:
             latitude (float): The latitude of the location.
             longitude (float): The longitude of the location.
+            start_date (str): Start date in YYYY-MM-DD format.
+            end_date (str): End date in YYYY-MM-DD format.
             hourly_fields (list[str] | None): Subset of hourly variables to request.
                 Defaults to ALL_HOURLY_FIELDS when None or empty.
-            
+
+        Raises:
+            ValueError: If any requested hourly field is not supported.
+
         Returns:
             dict: A dictionary containing the weather data.
         """
-        requested = [f for f in (hourly_fields or []) if f in ALL_HOURLY_FIELDS]
-        if not requested:
+        if hourly_fields:
+            invalid_fields = [f for f in hourly_fields if f not in ALL_HOURLY_FIELDS]
+            if invalid_fields:
+                raise ValueError(
+                    f"Unsupported hourly field(s): {', '.join(invalid_fields)}"
+                )
+            requested = list(hourly_fields)
+        else:
             requested = list(ALL_HOURLY_FIELDS)
-
-        # Setup the Open-Meteo API client with cache and retry on error
-        cache_session = requests_cache.CachedSession('.cache', expire_after=3600)
-        retry_session = retry(cache_session, retries=5, backoff_factor=0.2)
-        openmeteo = openmeteo_requests.Client(session=retry_session)
 
         url = "https://api.open-meteo.com/v1/forecast"
         params = {
@@ -49,12 +67,19 @@ class WeatherAPI:
             "longitude": longitude,
             "hourly": requested,
             "start_date": start_date,
-	        "end_date": end_date,
+            "end_date": end_date,
         }
-        responses = openmeteo.weather_api(url, params=params)
+
+        # Setup the Open-Meteo API client with cache under DATA_DIR and retry on error
+        WEATHER_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with requests_cache.CachedSession(
+            str(WEATHER_CACHE_PATH), expire_after=3600
+        ) as cache_session:
+            retry_session = retry(cache_session, retries=5, backoff_factor=0.2)
+            openmeteo = openmeteo_requests.Client(session=retry_session)
+            responses = openmeteo.weather_api(url, params=params)
 
         response = responses[0]
-
         hourly = response.Hourly()
 
         hourly_data: dict = {

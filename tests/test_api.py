@@ -710,7 +710,7 @@ class TestWeatherEndpoints:
         assert body["error_code"] == "WEATHER_FETCH_FAILED"
         assert "offline" in body["message"]
 
-    def test_forecast_unexpected_error_is_500(self, client, monkeypatch):
+    def test_forecast_unexpected_error_is_500(self, client, monkeypatch, caplog):
         def fake_get_weather(*args, **kwargs):
             raise ValueError("boom")
 
@@ -718,6 +718,9 @@ class TestWeatherEndpoints:
 
         resp = client.get(self.WEATHER_URL, params=self.VALID)
         assert resp.status_code == 500
+        body = resp.json()
+        assert "boom" not in body["message"]
+        assert "boom" in caplog.text
 
     @pytest.mark.parametrize(
         "overrides, field",
@@ -728,6 +731,8 @@ class TestWeatherEndpoints:
             ({"start_date": "tomorrow"}, "query.start_date"),
             ({"end_date": "2026-13-01"}, "query.end_date"),
             ({"start_date": "2026-10-22", "end_date": "2026-10-19"}, "query.end_date"),
+            ({"fields": "not_a_real_field"}, "query.fields"),
+            ({"fields": "temperature_2m,not_a_real_field"}, "query.fields"),
         ],
     )
     def test_forecast_invalid_params_rejected(self, client, monkeypatch, overrides, field):
@@ -738,6 +743,46 @@ class TestWeatherEndpoints:
         body = resp.json()
         assert body["error_code"] == "VALIDATION_ERROR"
         assert body["validation_errors"][0]["field"] == field
+
+    def test_forecast_cache_uses_data_dir_and_closes_session(self, monkeypatch):
+        from app.services.external_apis import weather_api
+
+        captured = {}
+
+        def fake_cached_session(cache_name, expire_after=None, **kwargs):
+            captured["cache_name"] = cache_name
+
+            class DummySession:
+                def __enter__(self):
+                    captured["entered"] = True
+                    return self
+
+                def __exit__(self, exc_type, exc, tb):
+                    captured["exited"] = True
+                    return False
+
+            return DummySession()
+
+        def fake_client(session):
+            class DummyClient:
+                def weather_api(self, url, params):
+                    captured["hourly"] = params["hourly"]
+                    raise RuntimeError("stop after capturing params")
+
+            return DummyClient()
+
+        monkeypatch.setattr(weather_api.requests_cache, "CachedSession", fake_cached_session)
+        monkeypatch.setattr(weather_api, "retry", lambda session, **kwargs: session)
+        monkeypatch.setattr(weather_api.openmeteo_requests, "Client", fake_client)
+
+        with pytest.raises(RuntimeError, match="stop after capturing params"):
+            weather_api.WeatherAPI().get_weather(37.77, -122.42, "2026-10-19", "2026-10-20")
+
+        assert captured["hourly"] == weather_api.ALL_HOURLY_FIELDS
+        assert captured["cache_name"] == str(weather_api.WEATHER_CACHE_PATH)
+        assert captured["cache_name"].startswith(str(weather_api.DATA_DIR))
+        assert captured["entered"] is True
+        assert captured["exited"] is True
 
 
 # ═══════════════════════════════════════════════════════════════════════════

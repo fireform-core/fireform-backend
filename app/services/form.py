@@ -2,7 +2,7 @@ import logging
 import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlmodel import Session
 
@@ -57,6 +57,14 @@ class FormService:
         # Before anything is stored, so a bad pick leaves no stray input behind
         registry = llm.effective_registry(session)
         choice = registry.resolve(provider, model)
+        if input_text is not None and not input_text.strip():
+            raise AppError(
+                "input_text cannot be empty or whitespace-only",
+                status_code=422,
+                error_code="VALIDATION_ERROR",
+            )
+
+        pending_input = None
         if input_id is not None and not input_text:
             transcript = self.input_service.resolve_transcript(session, input_id)
         elif input_text:
@@ -64,19 +72,22 @@ class FormService:
             if input_id is None:
                 from app.api.schemas.enums import InputStatus, InputType
                 from app.models import Input
-                input_record = Input(
+
+                pending_input = Input(
                     input_type=InputType.text,
                     status=InputStatus.ready,
                     transcript=input_text,
                     character_count=len(input_text),
                     word_count=len(input_text.split()),
                 )
-                session.add(input_record)
-                session.commit()
-                session.refresh(input_record)
-                input_id = input_record.input_id
+                input_id = pending_input.input_id
         else:
-            raise AppError("Either input_id or input_text is required", status_code=422, error_code="VALIDATION_ERROR")
+            raise AppError(
+                "Either input_id or input_text is required",
+                status_code=422,
+                error_code="VALIDATION_ERROR",
+            )
+
         profile = get_current_profile(session) if include_profile_context else None
         return self.fill_and_persist(
             session,
@@ -88,6 +99,7 @@ class FormService:
             registry=registry,
             language=language,
             profile=profile,
+            pending_input=pending_input,
         )
 
     def fill_and_persist(
@@ -101,6 +113,7 @@ class FormService:
         registry=None,
         language: str = "en",
         profile: Profile | None = None,
+        pending_input=None,
     ) -> FormSubmission:
         registry = registry or llm.effective_registry(session)
         resolved_pdf = paths._resolve_project_file(template.pdf_path)
@@ -114,7 +127,8 @@ class FormService:
             )
 
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        out_name = f"{resolved_pdf.stem}_{timestamp}_filled.pdf"
+        unique_suffix = uuid4().hex[:8]
+        out_name = f"{resolved_pdf.stem}_{timestamp}_{unique_suffix}_filled.pdf"
         if FIREFORM_DESKTOP:
             # In desktop mode PROJECT_ROOT is the PyInstaller temp dir; write
             # filled PDFs to the persistent DATA_DIR so they survive restarts.
@@ -124,41 +138,64 @@ class FormService:
         else:
             out_target = resolved_pdf.parent / out_name
 
-        filler.fill(
-            pdf_path=str(resolved_pdf),
-            narrative=transcript,
-            out_path=str(out_target),
-            provider=provider,
-            model=model,
-            description=template.description,
-            registry=registry,
-            language=language,
-            profile=profile,
-        )
-        signing_warning: str | None = None
         try:
-            sign_pdf_if_configured(out_target)
-        except Exception as exc:
-            logger.warning(
-                "PDF signing failed for %s; keeping unsigned PDF: %s",
-                out_target,
-                exc,
+            filler.fill(
+                pdf_path=str(resolved_pdf),
+                narrative=transcript,
+                out_path=str(out_target),
+                provider=provider,
+                model=model,
+                description=template.description,
+                registry=registry,
+                language=language,
+                profile=profile,
             )
-            signing_warning = f"PDF was filled, but digital signing failed: {exc}"
 
-        relative_out = paths.make_storable_path(out_target)
+            signing_warning: str | None = None
+            try:
+                sign_pdf_if_configured(out_target)
+            except Exception as exc:
+                logger.warning(
+                    "PDF signing failed for %s; keeping unsigned PDF: %s",
+                    out_target,
+                    exc,
+                )
+                signing_warning = (
+                    f"PDF was filled, but digital signing failed: {exc}"
+                )
 
-        submission = FormSubmission(
-            template_id=template.id,
-            input_id=input_id,
-            input_text=transcript,
-            output_pdf_path=relative_out,
-        )
-        created = create_form(session, submission)
-        if signing_warning is not None:
-            object.__setattr__(created, "_signing_warning", signing_warning)
-        return created
+            relative_out = paths.make_storable_path(out_target)
 
+            submission = FormSubmission(
+                template_id=template.id,
+                input_id=input_id,
+                input_text=transcript,
+                output_pdf_path=relative_out,
+            )
+
+            # Flush a newly created Input before FormSubmission so foreign-key
+            # constraints (no ORM relationship()) never see an inverted insert order.
+            if pending_input is not None:
+                session.add(pending_input)
+                try:
+                    session.flush()
+                except Exception:
+                    session.rollback()
+                    raise
+
+            created = create_form(session, submission)
+
+            if signing_warning is not None:
+                object.__setattr__(created, "_signing_warning", signing_warning)
+
+            return created
+
+        except Exception:
+            try:
+                out_target.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("Failed to clean up generated PDF: %s", out_target)
+            raise
 
     def list_submissions(self, session: Session) -> list[dict]:
         results = get_submissions(session)

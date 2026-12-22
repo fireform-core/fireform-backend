@@ -37,8 +37,14 @@ def get_current_profile(session: Session) -> Profile | None:
 # Forms
 def create_form(session: Session, form: FormSubmission) -> FormSubmission:
     session.add(form)
-    session.commit()
-    session.refresh(form)
+    try:
+        session.flush()
+        session.refresh(form)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
     return form
 
 

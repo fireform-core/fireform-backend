@@ -660,6 +660,90 @@ class TestFormEndpoints:
         assert resp.json()["text"] == "engine two on scene"
         assert captured["filename"] == "recording.webm"
 
+    def test_fill_form_direct_input_text_rolls_back_on_llm_failure(
+        self, client, mock_controller, db, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
+
+        pdf_file = tmp_path / "employee.pdf"
+        pdf_file.write_bytes(b"%PDF-1.4 fake")
+
+        tpl_id = self._seed_template_at(
+            client, str(pdf_file.relative_to(tmp_path))
+        )
+
+        mock_controller["mock_fill"].side_effect = RuntimeError(
+            "Simulated LLM failure"
+        )
+
+        resp = client.post(
+            f"{API_PREFIX}/forms/fill",
+            json={
+                "template_id": tpl_id,
+                "input_text": "Direct incident text narrative.",
+            },
+        )
+
+        assert resp.status_code == 500
+
+        inputs = list(db.exec(select(Input)))
+        assert inputs == []
+
+        submissions = list(db.exec(select(FormSubmission)))
+        assert submissions == []
+
+    def test_fill_form_direct_input_text_does_not_create_input_when_template_pdf_missing(
+        self, client, mock_controller, db
+    ):
+        tpl_id = self._seed_template(client, mock_controller)
+
+        resp = client.post(
+            f"{API_PREFIX}/forms/fill",
+            json={
+                "template_id": tpl_id,
+                "input_text": "Direct incident text narrative.",
+            },
+        )
+
+        assert resp.status_code == 404
+        assert resp.json()["error_code"] == "TEMPLATE_PDF_NOT_FOUND"
+        assert list(db.exec(select(Input))) == []
+        assert list(db.exec(select(FormSubmission))) == []
+        mock_controller["mock_fill"].assert_not_called()
+
+    def test_fill_form_rejects_empty_input_text(self, client):
+        resp = client.post(
+            f"{API_PREFIX}/forms/fill",
+            json={
+                "template_id": 1,
+                "input_text": "",
+            },
+        )
+
+        assert resp.status_code == 422
+        assert resp.json()["error_code"] == "VALIDATION_ERROR"
+
+    def test_fill_form_rejects_whitespace_only_input_text(self, client):
+        resp = client.post(
+            f"{API_PREFIX}/forms/fill",
+            json={
+                "template_id": 1,
+                "input_text": "   \n  ",
+            },
+        )
+
+        assert resp.status_code == 422
+        assert resp.json()["error_code"] == "VALIDATION_ERROR"
+
+    def test_fill_form_requires_input_source(self, client):
+        resp = client.post(
+            f"{API_PREFIX}/forms/fill",
+            json={"template_id": 1},
+        )
+
+        assert resp.status_code == 422
+        assert resp.json()["error_code"] == "VALIDATION_ERROR"
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Weather endpoint

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from app.api.schemas.enums import JobStatus, JobType, LLMProvider, SupportedLanguage
 
@@ -13,6 +13,19 @@ class FormFill(BaseModel):
     model: str | None = None
     language: SupportedLanguage = SupportedLanguage.en
     include_profile_context: bool = False
+
+    @field_validator("input_text")
+    @classmethod
+    def validate_input_text(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("input_text cannot be empty or whitespace-only")
+        return value
+
+    @model_validator(mode="after")
+    def validate_input_source(self):
+        if self.input_id is None and self.input_text is None:
+            raise ValueError("Either input_id or input_text is required")
+        return self
 
 
 class FormFillResponse(BaseModel):

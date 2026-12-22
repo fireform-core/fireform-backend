@@ -4,12 +4,12 @@ Uses the real ICS 205A from the benchmark data: the template is built from the
 PDF itself, the model call is patched, and the filled PDF is read back. None of
 the benchmark PDFs has a radio group, so those tests write a small form instead.
 """
-
 import json
 import os
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from pypdf import PdfReader
 
 from app.models import Profile
@@ -276,3 +276,100 @@ def test_every_supported_language_has_a_prompt_and_preparer_text():
         assert language.value in filler._PREPARER_TEXT, language.value
         assert set(filler._PREPARER_TEXT[language.value]) == set(filler._PREPARER_TEXT["en"]), language.value
 
+
+def test_fill_propagates_schema_extraction_failure():
+    with patch.object(
+        filler.template,
+        "create_template",
+        side_effect=RuntimeError("Schema extraction failed"),
+    ):
+        with pytest.raises(RuntimeError, match="Schema extraction failed"):
+            filler.fill("missing.pdf", "Narrative")
+
+
+def test_fill_propagates_llm_failure():
+    schema = {"properties": {}}
+
+    with (
+        patch.object(
+            filler.template,
+            "create_template",
+            return_value=(schema, [], {}),
+        ),
+        patch.object(
+            filler,
+            "call_model",
+            side_effect=RuntimeError("LLM generation failed"),
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="LLM generation failed"):
+            filler.fill("template.pdf", "Narrative")
+
+
+def test_fill_rejects_malformed_llm_json(tmp_path):
+    schema = {"properties": {}}
+    output_path = tmp_path / "filled.pdf"
+
+    with (
+        patch.object(
+            filler.template,
+            "create_template",
+            return_value=(schema, [], {}),
+        ),
+        patch.object(
+            filler,
+            "call_model",
+            return_value='{"field": invalid}',
+        ),
+        patch.object(filler, "write_pdf") as write_pdf,
+    ):
+        with pytest.raises(json.JSONDecodeError):
+            filler.fill("template.pdf", "Narrative", str(output_path))
+
+    write_pdf.assert_not_called()
+
+
+def test_fill_propagates_output_expansion_failure():
+    schema = {"properties": {}}
+
+    with (
+        patch.object(
+            filler.template,
+            "create_template",
+            return_value=(schema, [], {}),
+        ),
+        patch.object(filler, "call_model", return_value="{}"),
+        patch.object(
+            filler.template,
+            "expand_output",
+            side_effect=RuntimeError("Output expansion failed"),
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="Output expansion failed"):
+            filler.fill("template.pdf", "Narrative")
+
+
+def test_fill_propagates_pdf_writing_failure(tmp_path):
+    schema = {"properties": {}}
+    output_path = tmp_path / "filled.pdf"
+
+    with (
+        patch.object(
+            filler.template,
+            "create_template",
+            return_value=(schema, [], {}),
+        ),
+        patch.object(filler, "call_model", return_value="{}"),
+        patch.object(filler.template, "expand_output", return_value={}),
+        patch.object(
+            filler,
+            "write_pdf",
+            side_effect=RuntimeError("PDF writing failed"),
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="PDF writing failed"):
+            filler.fill(
+                "template.pdf",
+                "Narrative",
+                str(output_path),
+            )

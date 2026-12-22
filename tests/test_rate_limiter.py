@@ -19,12 +19,15 @@ def setup_limiter():
 def test_rate_limit_forms_fill():
     """Test that the /forms/fill endpoint blocks requests after 20 hits per minute."""
     endpoint = f"{API_PREFIX}/forms/fill"
-    payload = {"template_id": 1}
-    
+    payload = {
+        "template_id": 1,
+        "input_text": "Rate limit test narrative",
+    }
+
     for _ in range(20):
         response = client.post(endpoint, json=payload)
-        assert response.status_code != 429
-        
+        assert response.status_code not in (422, 429)
+
     response = client.post(endpoint, json=payload)
     assert response.status_code == 429
     

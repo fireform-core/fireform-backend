@@ -1,12 +1,15 @@
 import logging
+from contextlib import contextmanager
 
-from fastapi import APIRouter, Depends, File, UploadFile, Query, Request
+from fastapi import APIRouter, Depends, File, UploadFile, Query, Request, Response
 from sqlmodel import Session
 
 from app.api.deps import check_audio_format, get_db, verify_api_key
 from app.api.schemas.forms import (
+    FormExport,
     FormFill,
     FormFillResponse,
+    FormValues,
     ModelsResponse,
     TranscriptionResponse,
 )
@@ -59,6 +62,69 @@ def fill_form(request: Request, form: FormFill, db: Session = Depends(get_db)):
         logger.exception("Form fill for template %s failed", form.template_id)
         raise AppError(str(e), status_code=500, error_code="FORM_FILL_ERROR") from e
 
+
+
+def _template_or_404(db: Session, template_id: int):
+    template = get_template(db, template_id)
+    if not template:
+        raise AppError("Template not found", status_code=404, error_code="TEMPLATE_NOT_FOUND")
+    return template
+
+
+@contextmanager
+def _unknown_errors_as_500(action: str, template_id: int):
+    """Turn an unexpected failure into a JSON error the app can show, keeping the traceback."""
+    try:
+        yield
+    except AppError:
+        raise
+    except Exception as e:
+        logger.exception("%s for template %s failed", action, template_id)
+        raise AppError(str(e), status_code=500, error_code="FORM_FILL_ERROR") from e
+
+
+@router.post("/extract", response_model=FormValues)
+@limiter.limit("20/minute")
+def extract_form_values(request: Request, form: FormFill, db: Session = Depends(get_db)):
+    """Read a template's answers out of the narrative. Writes no PDF and no submission."""
+    template = _template_or_404(db, form.template_id)
+    with _unknown_errors_as_500("Extracting values", template.id):
+        values = FormService().extract_values(
+            db,
+            template=template,
+            input_id=form.input_id,
+            input_text=form.input_text,
+            provider=form.provider,
+            model=form.model,
+            language=form.language.value,
+            include_profile_context=form.include_profile_context,
+        )
+    return FormValues(template_id=template.id, values=values)
+
+
+@router.post("/preview")
+def preview_form(form: FormValues, db: Session = Depends(get_db)):
+    """The template filled with the given values, as a PDF. Nothing is saved."""
+    template = _template_or_404(db, form.template_id)
+    with _unknown_errors_as_500("Previewing", template.id):
+        pdf = FormService().render_pdf(template, form.values)
+    return Response(content=pdf, media_type="application/pdf")
+
+
+@router.post("/export", response_model=FormFillResponse)
+def export_form(form: FormExport, db: Session = Depends(get_db)):
+    """Save the reviewed values as a filled PDF and record the submission."""
+    template = _template_or_404(db, form.template_id)
+    with _unknown_errors_as_500("Exporting", template.id):
+        submission = FormService().export_form(db, template, form.values, form.input_text)
+    return FormFillResponse(
+        id=submission.id,
+        template_id=submission.template_id,
+        input_text=submission.input_text,
+        output_pdf_path=submission.output_pdf_path,
+        values=form.values,
+        signing_warning=getattr(submission, "_signing_warning", None),
+    )
 
 
 @router.get("/models", response_model=ModelsResponse, deprecated=True)

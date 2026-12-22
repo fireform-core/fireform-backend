@@ -9,6 +9,7 @@ from app.api.schemas.templates import (
     MakeFillableRequest,
     MakeFillableResponse,
     TemplateCreate,
+    TemplateFieldsResponse,
     TemplateResponse,
     TemplateUpdate,
     TemplateUploadResponse,
@@ -93,6 +94,16 @@ def make_fillable(req: MakeFillableRequest):
         raise HTTPException(status_code=404, detail="PDF file not found.")
 
     return svc.make_fillable(str(resolved))
+
+
+@router.get("/{template_id}/fields", response_model=TemplateFieldsResponse)
+def get_template_fields(template_id: int, db: Session = Depends(get_db)):
+    """The template PDF's fillable fields, in reading order, with where each one is drawn."""
+    template = get_template(db, template_id)
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+
+    return TemplateService().list_fields(template)
 
 
 @router.put("/{template_id}", response_model=TemplateResponse)

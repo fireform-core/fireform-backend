@@ -1,5 +1,8 @@
 # Layer 3 Form Fill Endpoints
 # POST   /api/v1/forms/fill
+# POST   /api/v1/forms/extract
+# POST   /api/v1/forms/preview
+# POST   /api/v1/forms/export
 # POST   /api/v1/forms/jobs
 # GET    /api/v1/forms/models
 # POST   /api/v1/forms/transcribe
@@ -124,6 +127,123 @@ fill:
               error_code: "RATE_LIMIT_EXCEEDED"
               message: "Too many requests. Limit: 20 per 1 minute"
               retry_after_seconds: 42
+
+extract:
+  post:
+    operationId: extractFormValues
+    summary: Read one template's answers out of a narrative
+    description: |
+      The first half of POST /forms/fill: sends the narrative and the
+      template's fields to the chosen LLM and returns the values it found,
+      keyed by PDF widget name. No PDF is written and no submission is stored,
+      so the user can review and correct the values before POST /forms/export.
+    tags:
+      - forms
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "../schemas/form-record.yaml#/FormFillRequest"
+          example:
+            template_id: 3
+            input_text: "Case 26-01482. Officer A. Rivera responded to 100 Oak Street."
+    responses:
+      "200":
+        description: Values extracted
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/form-record.yaml#/FormValues"
+            example:
+              template_id: 3
+              values:
+                Case Number: "26-01482"
+                Injuries: "Off"
+      "404":
+        description: Template or input not found (TEMPLATE_NOT_FOUND,
+          INPUT_NOT_FOUND), or the template's PDF is no longer on disk
+          (TEMPLATE_PDF_NOT_FOUND)
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+      "422":
+        description: Neither input_id nor input_text was sent (VALIDATION_ERROR),
+          or the provider or model is not available (LLM_NOT_AVAILABLE)
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+      "500":
+        description: The LLM call or its answer failed (FORM_FILL_ERROR)
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+
+preview:
+  post:
+    operationId: previewFormValues
+    summary: Render a template filled with the given values
+    description: |
+      Returns the template PDF with `values` written into its fields. Nothing
+      is saved and no LLM is involved; used to show corrections as they are typed.
+    tags:
+      - forms
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "../schemas/form-record.yaml#/FormValues"
+    responses:
+      "200":
+        description: The filled PDF
+        content:
+          application/pdf:
+            schema:
+              type: string
+              format: binary
+      "404":
+        description: Template not found (TEMPLATE_NOT_FOUND) or its PDF is no
+          longer on disk (TEMPLATE_PDF_NOT_FOUND)
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+
+export:
+  post:
+    operationId: exportFormValues
+    summary: Save reviewed values as a filled PDF
+    description: |
+      Writes `values` into the template PDF, signs it when signing is
+      configured, and records a submission. No LLM is involved, so it works
+      for answers typed by hand. Checkboxes take "Yes" or "Off"; a radio group
+      takes one of its options or "Off".
+    tags:
+      - forms
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "../schemas/form-record.yaml#/FormExportRequest"
+    responses:
+      "200":
+        description: PDF saved
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/form-record.yaml#/FormFillResponse"
+      "404":
+        description: Template not found (TEMPLATE_NOT_FOUND) or its PDF is no
+          longer on disk (TEMPLATE_PDF_NOT_FOUND)
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
 
 async_fill:
   post:

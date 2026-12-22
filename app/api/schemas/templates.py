@@ -33,6 +33,30 @@ class TemplateResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class FieldBox(BaseModel):
+    """Where a field is drawn, as fractions of the displayed page (top-left origin)."""
+    page: int
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+class FormField(BaseModel):
+    name: str
+    label: str
+    type: str  # text | checkbox | radio | choice
+    required: bool = False
+    multiline: bool = False
+    options: list[str] = []
+    boxes: list[FieldBox] = []
+
+
+class TemplateFieldsResponse(BaseModel):
+    template_id: int
+    fields: list[FormField]
+
+
 class ExtractedField(BaseModel):
     name: str
     description: str = ""

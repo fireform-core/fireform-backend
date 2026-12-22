@@ -68,6 +68,30 @@ FormFillResponse:
       additionalProperties: true
       description: Extracted field values, when returned
 
+FormValues:
+  type: object
+  required:
+    - template_id
+  properties:
+    template_id:
+      type: integer
+    values:
+      type: object
+      additionalProperties:
+        type: string
+      description: Answers keyed by PDF widget name (see GET /templates/{template_id}/fields)
+
+FormExportRequest:
+  allOf:
+    - $ref: "#/FormValues"
+    - type: object
+      properties:
+        input_text:
+          type: string
+          default: ""
+          description: The narrative the values came from, kept with the
+            submission. Empty when the form was filled in by hand.
+
 AsyncFormFillRequest:
   type: object
   required:

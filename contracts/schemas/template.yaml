@@ -142,3 +142,61 @@ MakeFillableResponse:
       type: integer
       nullable: true
       description: Number of fillable widgets in the new copy
+
+FormField:
+  type: object
+  required:
+    - name
+    - label
+    - type
+  properties:
+    name:
+      type: string
+      description: PDF widget name; the key to use in `values`
+    label:
+      type: string
+      description: The field's tooltip, or its name made readable
+    type:
+      type: string
+      enum: [text, checkbox, radio, choice]
+    required:
+      type: boolean
+    multiline:
+      type: boolean
+    options:
+      type: array
+      items:
+        type: string
+      description: Accepted values of a radio group or choice field
+    boxes:
+      type: array
+      description: Where the field is drawn, as fractions of the displayed page
+        (top-left origin). A field repeated on several pages has several.
+      items:
+        type: object
+        required: [page, x, y, w, h]
+        properties:
+          page:
+            type: integer
+            description: Zero-based page index
+          x:
+            type: number
+          y:
+            type: number
+          w:
+            type: number
+          h:
+            type: number
+
+TemplateFormFields:
+  type: object
+  required:
+    - template_id
+    - fields
+  properties:
+    template_id:
+      type: integer
+    fields:
+      type: array
+      items:
+        $ref: "#/FormField"

@@ -26,6 +26,17 @@ class FormFillResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class FormValues(BaseModel):
+    """Answers for one template, keyed by PDF widget name (see GET /templates/{id}/fields)."""
+    template_id: int
+    values: dict[str, str] = {}
+
+
+class FormExport(FormValues):
+    # The narrative the values came from, kept with the submission. Empty for manual entry.
+    input_text: str = ""
+
+
 class TranscriptionResponse(BaseModel):
     text: str
 

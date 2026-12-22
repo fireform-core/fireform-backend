@@ -1,7 +1,9 @@
+import io
 import logging
 import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from uuid import UUID
 
 from sqlmodel import Session
@@ -103,26 +105,8 @@ class FormService:
         profile: Profile | None = None,
     ) -> FormSubmission:
         registry = registry or llm.effective_registry(session)
-        resolved_pdf = paths._resolve_project_file(template.pdf_path)
-        if not resolved_pdf.is_file():
-            # The template row is there but its PDF was moved or deleted on disk
-            raise AppError(
-                f"PDF for template {template.id} not found at {template.pdf_path}",
-                status_code=404,
-                error_code="TEMPLATE_PDF_NOT_FOUND",
-                detail={"template_id": template.id, "pdf_path": template.pdf_path},
-            )
-
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        out_name = f"{resolved_pdf.stem}_{timestamp}_filled.pdf"
-        if FIREFORM_DESKTOP:
-            # In desktop mode PROJECT_ROOT is the PyInstaller temp dir; write
-            # filled PDFs to the persistent DATA_DIR so they survive restarts.
-            out_dir = DATA_DIR / "outputs"
-            out_dir.mkdir(parents=True, exist_ok=True)
-            out_target = out_dir / out_name
-        else:
-            out_target = resolved_pdf.parent / out_name
+        resolved_pdf = self._template_pdf(template)
+        out_target = self._output_target(resolved_pdf)
 
         filler.fill(
             pdf_path=str(resolved_pdf),
@@ -135,6 +119,89 @@ class FormService:
             language=language,
             profile=profile,
         )
+        return self._sign_and_record(session, template, out_target, transcript, input_id)
+
+    # --- Fill Forms page: extract, let the user correct, then export ---------
+
+    def extract_values(
+        self,
+        session: Session,
+        template: Template,
+        input_id: UUID | None = None,
+        input_text: str | None = None,
+        provider: LLMProvider | None = None,
+        model: str | None = None,
+        language: str = "en",
+        include_profile_context: bool = False,
+    ) -> dict[str, str]:
+        """What the LLM reads out of the narrative, as {widget name: value}.
+        Nothing is written or stored: the user reviews the values first."""
+        registry = llm.effective_registry(session)
+        choice = registry.resolve(provider, model)
+        if input_text:
+            transcript = input_text
+        elif input_id is not None:
+            transcript = self.input_service.resolve_transcript(session, input_id)
+        else:
+            raise AppError("Either input_id or input_text is required", status_code=422, error_code="VALIDATION_ERROR")
+        result = filler.fill(
+            pdf_path=str(self._template_pdf(template)),
+            narrative=transcript,
+            provider=choice.provider,
+            model=choice.model,
+            description=template.description,
+            registry=registry,
+            language=language,
+            profile=get_current_profile(session) if include_profile_context else None,
+        )
+        return {name: "" if value is None else str(value) for name, value in result["values"].items()}
+
+    def render_pdf(self, template: Template, values: dict[str, str]) -> bytes:
+        """The template filled with `values`, as PDF bytes for the preview."""
+        buffer = io.BytesIO()
+        filler.write_pdf(str(self._template_pdf(template)), values, buffer)
+        return buffer.getvalue()
+
+    def export_form(
+        self, session: Session, template: Template, values: dict[str, str], input_text: str = ""
+    ) -> FormSubmission:
+        """Write the reviewed values to a new PDF and record the submission. No LLM involved."""
+        resolved_pdf = self._template_pdf(template)
+        out_target = self._output_target(resolved_pdf)
+        filler.write_pdf(str(resolved_pdf), values, str(out_target))
+        return self._sign_and_record(session, template, out_target, input_text, input_id=None)
+
+    def _template_pdf(self, template: Template) -> Path:
+        resolved_pdf = paths._resolve_project_file(template.pdf_path)
+        if not resolved_pdf.is_file():
+            # The template row is there but its PDF was moved or deleted on disk
+            raise AppError(
+                f"PDF for template {template.id} not found at {template.pdf_path}",
+                status_code=404,
+                error_code="TEMPLATE_PDF_NOT_FOUND",
+                detail={"template_id": template.id, "pdf_path": template.pdf_path},
+            )
+        return resolved_pdf
+
+    def _output_target(self, resolved_pdf: Path) -> Path:
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        out_dir = resolved_pdf.parent
+        if FIREFORM_DESKTOP:
+            # In desktop mode PROJECT_ROOT is the PyInstaller temp dir; write
+            # filled PDFs to the persistent DATA_DIR so they survive restarts.
+            out_dir = DATA_DIR / "outputs"
+            out_dir.mkdir(parents=True, exist_ok=True)
+        target = out_dir / f"{resolved_pdf.stem}_{timestamp}_filled.pdf"
+        copy = 2
+        while target.exists():
+            # Two forms saved in the same second must not overwrite each other
+            target = out_dir / f"{resolved_pdf.stem}_{timestamp}_{copy}_filled.pdf"
+            copy += 1
+        return target
+
+    def _sign_and_record(
+        self, session: Session, template: Template, out_target: Path, input_text: str, input_id: UUID | None
+    ) -> FormSubmission:
         signing_warning: str | None = None
         try:
             sign_pdf_if_configured(out_target)
@@ -146,19 +213,16 @@ class FormService:
             )
             signing_warning = f"PDF was filled, but digital signing failed: {exc}"
 
-        relative_out = paths.make_storable_path(out_target)
-
         submission = FormSubmission(
             template_id=template.id,
             input_id=input_id,
-            input_text=transcript,
-            output_pdf_path=relative_out,
+            input_text=input_text,
+            output_pdf_path=paths.make_storable_path(out_target),
         )
         created = create_form(session, submission)
         if signing_warning is not None:
             object.__setattr__(created, "_signing_warning", signing_warning)
         return created
-
 
     def list_submissions(self, session: Session) -> list[dict]:
         results = get_submissions(session)

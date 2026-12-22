@@ -6,6 +6,7 @@
 # POST   /api/v1/templates/make-fillable
 # PUT    /api/v1/templates/{template_id}
 # DELETE /api/v1/templates/{template_id}
+# GET    /api/v1/templates/{template_id}/fields
 
 templates:
   get:
@@ -365,3 +366,40 @@ template_by_id:
               $ref: "../schemas/common.yaml#/HTTPErrorDetail"
             example:
               detail: "Template not found"
+
+template_fields:
+  get:
+    operationId: listTemplateFields
+    summary: List a template PDF's fillable fields
+    description: |
+      The PDF's form fields in reading order, each once, with the page boxes
+      it is drawn in. Used to type answers in by hand and to point at the
+      matching place on the PDF. Signatures and push buttons are left out.
+    tags:
+      - templates
+    parameters:
+      - name: template_id
+        in: path
+        required: true
+        schema:
+          type: integer
+    responses:
+      "200":
+        description: Fields of the template PDF
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/template.yaml#/TemplateFormFields"
+      "404":
+        description: Template not found, or its PDF is no longer on disk
+          (TEMPLATE_PDF_NOT_FOUND)
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+      "422":
+        description: The PDF could not be read (TEMPLATE_PDF_UNREADABLE)
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"

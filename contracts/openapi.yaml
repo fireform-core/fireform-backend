@@ -46,6 +46,12 @@ paths:
   # ── Layer 3: Form Fill ──────────────────────────────────────────
   /api/v1/forms/fill:
     $ref: "path/forms.yaml#/fill"
+  /api/v1/forms/extract:
+    $ref: "path/forms.yaml#/extract"
+  /api/v1/forms/preview:
+    $ref: "path/forms.yaml#/preview"
+  /api/v1/forms/export:
+    $ref: "path/forms.yaml#/export"
   /api/v1/forms/jobs:
     $ref: "path/forms.yaml#/async_fill"
   /api/v1/forms/models:
@@ -80,6 +86,8 @@ paths:
     $ref: "path/templates.yaml#/templates_make_fillable"
   /api/v1/templates/{template_id}:
     $ref: "path/templates.yaml#/template_by_id"
+  /api/v1/templates/{template_id}/fields:
+    $ref: "path/templates.yaml#/template_fields"
 
   # ── Layer 7: System ────────────────────────────────────────────
   /api/v1/health:

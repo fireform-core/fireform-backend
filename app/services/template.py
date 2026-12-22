@@ -7,6 +7,7 @@ from app.api.schemas.templates import (
     ExtractedField,
     MakeFillableResponse,
     TemplateCreate,
+    TemplateFieldsResponse,
     TemplateResponse,
     TemplateUpdate,
     TemplateUploadResponse,
@@ -25,6 +26,7 @@ from app.db.repositories import (
 )
 from app.models import Template
 from app.services.commonforms_compat import patch_commonforms_detector
+from app.services.form_filler.fields import list_fields
 from app.services.form_filler.template import create_template as extract_pdf_template
 
 
@@ -157,6 +159,24 @@ class TemplateService:
             field_count=self._calculate_field_count(created.fields, created.pdf_path),
         )
 
+
+    def list_fields(self, template: Template) -> TemplateFieldsResponse:
+        resolved_pdf = self.resolve_pdf_path(template.pdf_path)
+        if not resolved_pdf.is_file():
+            raise AppError(
+                f"PDF for template {template.id} not found at {template.pdf_path}",
+                status_code=404,
+                error_code="TEMPLATE_PDF_NOT_FOUND",
+            )
+        try:
+            fields = list_fields(str(resolved_pdf))
+        except Exception as e:
+            raise AppError(
+                f"Could not read the fields of this PDF: {str(e) or type(e).__name__}",
+                status_code=422,
+                error_code="TEMPLATE_PDF_UNREADABLE",
+            ) from e
+        return TemplateFieldsResponse(template_id=template.id, fields=fields)
 
     def make_fillable(self, resolved_pdf_path: str) -> MakeFillableResponse:
         if FIREFORM_DESKTOP:

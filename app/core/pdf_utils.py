@@ -1,5 +1,8 @@
 import re
+from io import BytesIO
 from pathlib import Path
+
+import pypdf
 
 from app.core import paths
 
@@ -21,6 +24,19 @@ def _humanize(name: str) -> str:
     text = re.sub(r"_+", " ", name)
     text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _needs_password(content: bytes) -> bool:
+    """True if the PDF can't be opened without a password.
+
+    PDFs that only limit printing or editing are encrypted too, but they open
+    and fill without one.
+    """
+    try:
+        reader = pypdf.PdfReader(BytesIO(content))
+        return reader.is_encrypted and not reader.decrypt("")
+    except Exception:
+        return False
 
 
 def _extract_pdf_fields(pdf_path: str) -> list[dict] | None:

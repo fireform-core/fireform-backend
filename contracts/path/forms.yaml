@@ -341,8 +341,9 @@ submissions_analytics:
     operationId: getSubmissionAnalytics
     summary: Summary statistics over all submissions
     description: |
-      Counts submissions in total, per template and per day, and lists the 12
-      most common words in the narratives (stop words removed).
+      Counts submissions in total, per template and per day, with the busiest day
+      and the average per active day, and lists the 12 most common words in the
+      narratives (stop words removed).
     tags:
       - forms
     responses:
@@ -354,11 +355,18 @@ submissions_analytics:
               $ref: "../schemas/form-record.yaml#/SubmissionAnalytics"
             example:
               total_submissions: 3
+              active_days: 2
+              average_per_active_day: 1.5
+              busiest_day:
+                date: "2026-10-30"
+                count: 2
               by_template:
                 - template_name: "ICS 209 Incident Status Summary"
                   count: 2
+                  percentage: 66.7
                 - template_name: "Manual Test Template"
                   count: 1
+                  percentage: 33.3
               by_date:
                 - date: "2026-10-29"
                   count: 1

@@ -228,18 +228,31 @@ class FormService:
             template_counts[template_name] += 1
 
             if sub.created_at:
-                date_str = sub.created_at.strftime("%Y-%m-%d")
-                daily_counts[date_str] += 1
+                daily_counts[sub.created_at.date()] += 1
 
             if sub.input_text:
                 words.extend(_get_terms(sub.input_text))
 
-        sorted_daily = [{"date": k, "count": v} for k, v in sorted(daily_counts.items())]
-        sorted_templates = [{"template_name": k, "count": v} for k, v in template_counts.most_common()]
+        # Days without submissions are in the list too, so the chart shows them as 0
+        sorted_daily = []
+        if daily_counts:
+            day, last_day = min(daily_counts), max(daily_counts)
+            while day <= last_day:
+                sorted_daily.append({"date": day.isoformat(), "count": daily_counts[day]})
+                day += timedelta(days=1)
+
+        sorted_templates = [
+            {"template_name": k, "count": v, "percentage": round(100 * v / total_submissions, 1)}
+            for k, v in template_counts.most_common()
+        ]
         common_terms = [{"word": k, "count": v} for k, v in Counter(words).most_common(12)]
+        active_days = len(daily_counts)
 
         return {
             "total_submissions": total_submissions,
+            "active_days": active_days,
+            "average_per_active_day": round(total_submissions / active_days, 1) if active_days else 0,
+            "busiest_day": max(sorted_daily, key=lambda d: d["count"], default=None),
             "by_template": sorted_templates,
             "by_date": sorted_daily,
             "common_terms": common_terms,

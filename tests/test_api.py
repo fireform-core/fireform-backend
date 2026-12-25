@@ -11,7 +11,7 @@ import pytest
 from sqlmodel import select
 
 from app.api.schemas.enums import InputStatus, InputType
-from app.core.config import API_PREFIX
+from app.core.config import API_PREFIX, BASE_DIR, SEED_TEMPLATE_PDF_PATH
 from app.models import FormSubmission, Input, Template
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -180,6 +180,38 @@ class TestTemplateEndpoints:
         resp = client.post(f"{API_PREFIX}/templates/upload", files=[pdf])
         assert resp.status_code == 400
         assert "too long" in resp.json()["detail"]
+
+    @staticmethod
+    def _encrypted_form(user_password):
+        import io
+        from pypdf import PdfWriter
+        writer = PdfWriter(clone_from=BASE_DIR / SEED_TEMPLATE_PDF_PATH)
+        writer.encrypt(user_password, owner_password="owner")
+        out = io.BytesIO()
+        writer.write(out)
+        return out.getvalue()
+
+    def test_upload_password_protected_pdf_rejected(self, client, tmp_path, monkeypatch):
+        monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
+        resp = client.post(
+            f"{API_PREFIX}/templates/upload",
+            files={"file": ("locked.pdf", self._encrypted_form("secret"), "application/pdf")},
+            data={"directory": str(tmp_path)},
+        )
+        assert resp.status_code == 422
+        assert resp.json()["error_code"] == "PDF_PASSWORD_PROTECTED"
+        assert list(tmp_path.iterdir()) == []
+
+    def test_upload_pdf_that_opens_without_its_password(self, client, tmp_path, monkeypatch):
+        """An owner password only limits printing or editing, so the form still works."""
+        monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
+        resp = client.post(
+            f"{API_PREFIX}/templates/upload",
+            files={"file": ("limited.pdf", self._encrypted_form(""), "application/pdf")},
+            data={"directory": str(tmp_path)},
+        )
+        assert resp.status_code == 200
+        assert "JobTitle" in [f["name"] for f in resp.json()["fields"]]
 
     def test_preview_missing_file(self, client):
         resp = client.get(f"{API_PREFIX}/templates/preview", params={"path": "src/inputs/nonexistent.pdf"})

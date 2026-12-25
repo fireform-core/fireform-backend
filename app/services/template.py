@@ -14,7 +14,7 @@ from app.api.schemas.templates import (
 from app.core import paths
 from app.core.config import FIREFORM_DESKTOP, SEED_TEMPLATE_PDF_PATH
 from app.core.errors.base import AppError
-from app.core.pdf_utils import _count_pdf_widgets, _extract_pdf_fields
+from app.core.pdf_utils import _count_pdf_widgets, _extract_pdf_fields, _needs_password
 from app.db.repositories import (
     create_template,
     delete_template,
@@ -69,6 +69,13 @@ class TemplateService:
         return paths._resolve_project_file(path)
 
     def save_uploaded_pdf(self, directory: str, filename: str, content: bytes) -> TemplateUploadResponse:
+        if _needs_password(content):
+            raise AppError(
+                "This PDF is password-protected. Remove the password and upload it again.",
+                status_code=422,
+                error_code="PDF_PASSWORD_PROTECTED",
+            )
+
         target_dir = paths._resolve_target_directory(directory)
         target_dir.mkdir(parents=True, exist_ok=True)
 

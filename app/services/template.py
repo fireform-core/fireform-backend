@@ -72,13 +72,25 @@ class TemplateService:
         target_dir = paths._resolve_target_directory(directory)
         target_dir.mkdir(parents=True, exist_ok=True)
 
-        target_path = target_dir / filename
-        if target_path.exists():
-            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            target_path = target_dir / f"{target_path.stem}_{timestamp}{target_path.suffix}"
-
-        with target_path.open("wb") as output_file:
-            output_file.write(content)
+        # Claim a free name atomically: the timestamp fallback has one-second
+        # resolution, so same-name uploads in the same second would otherwise
+        # compute the same path and overwrite each other.
+        stem, suffix = Path(filename).stem, Path(filename).suffix
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        candidates = [target_dir / filename, target_dir / f"{stem}_{timestamp}{suffix}"]
+        copy = 2
+        while True:
+            if candidates:
+                target_path = candidates.pop(0)
+            else:
+                target_path = target_dir / f"{stem}_{timestamp}_{copy}{suffix}"
+                copy += 1
+            try:
+                with target_path.open("xb") as output_file:
+                    output_file.write(content)
+                break
+            except FileExistsError:
+                continue
 
         relative_path = paths.make_storable_path(target_path)
 

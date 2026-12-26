@@ -1,6 +1,6 @@
-# Multilingual Support (English, Spanish, Catalan & Hindi)
+# Multilingual Support (English, Spanish, Catalan, Hindi & Simplified Chinese)
 
-FireForm supports multiple languages across the user interface and the underlying AI form-filling pipeline (Issue #744; Catalan added in #782; backend Hindi added in #827). This document details model capabilities, prompt localization architecture, compatibility gates, and developer guidelines.
+FireForm supports multiple languages across the user interface and the underlying AI form-filling pipeline (Issue #744; Catalan added in #782; backend Hindi added in #827; backend Simplified Chinese `zh-Hans` added in #825). This document details model capabilities, prompt localization architecture, compatibility gates, and developer guidelines.
 
 ---
 
@@ -17,8 +17,14 @@ As part of the multilingual workflow evaluation, the local Ollama models configu
 Both available local model families (`qwen2.5` and `llama3.2`) natively support bilingual English/Spanish extraction. No secondary translation proxy or fine-tuning is required.
 
 ### Hindi (`hi`) Compatibility Gates & Limitations (#826 / #827)
-- **Local LLMs**: Audit #826 found `qwen2.5:1.5b` and `qwen2.5:3b` semantically unreliable on Devanagari Hindi extraction. Both (plus `qwen2.5:0.5b`) are rejected with `422 UNSUPPORTED_LANGUAGE_MODEL` for `language="hi"`. Larger local models (`qwen2.5:7b`, `llama3.2:3b`, etc.) have not been benchmarked on live Hindi data and require explicit opt-in via `LLM_HINDI_MODELS` (comma-separated). Hosted providers (`openai`, `gemini`, `anthropic`) are allowed when configured.
-- **Whisper STT**: Audit #826 found `Systran/faster-whisper-tiny` produced mistranslations for Hindi; `tiny`, `.en`, and `distil` Whisper models are rejected for `hi` unless overridden via `WHISPER_HINDI_MODELS`. Desktop `faster-whisper-small` weights require local installation (`503 HINDI_STT_UNAVAILABLE` if missing) and remain unbenchmarked on live Hindi speech.
+- **Local LLMs**: Audit #826 found `qwen2.5:1.5b` and `qwen2.5:3b` semantically unreliable on Devanagari Hindi extraction. Both (plus `qwen2.5:0.5b`) are rejected with `422 UNSUPPORTED_LANGUAGE_MODEL` for `language="hi"`. Larger local models (`qwen2.5:7b`, `llama3.2:3b`, etc.) have not been benchmarked on live Hindi data and require explicit opt-in via `LLM_HINDI_MODELS` (or `LLM_LANGUAGE_MODELS="hi=..."`). Hosted providers (`openai`, `gemini`, `anthropic`) are allowed when configured.
+- **Whisper STT**: Audit #826 found `Systran/faster-whisper-tiny` produced mistranslations for Hindi; `tiny`, `.en`, and `distil` Whisper models are rejected for `hi` unless overridden via `WHISPER_HINDI_MODELS` (or `WHISPER_LANGUAGE_MODELS`). Desktop `faster-whisper-small` weights require local installation (`503 HINDI_STT_UNAVAILABLE` if missing) and remain unbenchmarked on live Hindi speech.
+
+### Simplified Chinese (`zh-Hans`) Compatibility Gates & Limitations (#825 / #826)
+- **Canonical locale vs. Whisper boundary (`zh-Hans` → `zh`)**: FireForm API endpoints, request schemas, async jobs, and error payloads preserve exact BCP-47 `zh-Hans` (bare `zh` and Traditional `zh-Hant` are rejected with `422 UNSUPPORTED_LANGUAGE`). Only at the Whisper engine boundary (`whisper_local`, Docker `/asr`, `/v1/audio/transcriptions`, and WS streaming) is `zh-Hans` mapped to `zh`, because `faster-whisper` only accepts ISO 639-1 language codes. Because Whisper's `zh` code does not isolate Simplified from Traditional characters, ASR output may occasionally mix scripts.
+- **Local LLMs**: Audit #826 measured `14.09%` raw accuracy for `qwen2.5:1.5b` on Simplified Chinese (`ics_205a_1`, hallucinated times and non-standard Chinese dates). `qwen2.5:0.5b` and `qwen2.5:1.5b` are rejected with `422 UNSUPPORTED_LANGUAGE_MODEL`. `qwen2.5:3b` reached `54.09%` raw accuracy on the single checkbox-free `ics_205a_1` test case (fixing table rows, though still emitting ISO dates with English fallback prompts); therefore `qwen2.5:3b` is **provisional only** and, alongside untested local models (`qwen2.5:7b`, `llama3.2:3b`, etc.), is default-denied unless explicitly opted in via `LLM_LANGUAGE_MODELS="zh-Hans=<model>"`. Hosted providers are allowed when configured.
+- **Whisper STT**: Audit #826 observed inaccurate Simplified Chinese transcriptions with Docker `Systran/faster-whisper-tiny`; `tiny`, `.en`, and `distil` Whisper models are rejected with `422 UNSUPPORTED_LANGUAGE_MODEL` unless overridden via `WHISPER_LANGUAGE_MODELS="zh-Hans=<model>"`. Desktop `faster-whisper-small` weights were absent in the audit environment and remain **unverified** for Mandarin speech (`503 STT_UNAVAILABLE` if missing locally).
+- **PDF Font-Encoding Limitation**: Writing Simplified Chinese strings into standard ICS PDF templates using WinAnsi `/Helv` Type1 fonts triggers `pypdf` font-encoding warnings even though UTF text is stored in `/V`. Visual glyph rendering across external PDF viewers has not been validated.
 
 ---
 
@@ -37,7 +43,7 @@ Multilingual operation spans two integrated dimensions:
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                    FireForm Backend (FastAPI)               │
-│  - FormFill / AsyncFormFill schema accepts `language` (`hi` supported on backend) │
+│  - FormFill / AsyncFormFill schema accepts `language` (`hi` / `zh-Hans` on backend) │
 │  - Selects localized prompt (prompts/prompt_<lang>.txt)     │
 │  - Adapts User Profile context to target language           │
 │  - Serializes Weather & Region context in target language   │
@@ -54,15 +60,15 @@ Multilingual operation spans two integrated dimensions:
 
 ### 2.1 Prompt Engineering Strategy
 - **Schema Key Preservation**: Form field names and schema keys are invariant. Even when filling forms in Spanish or Hindi, the JSON keys match the PDF widget field names exactly.
-- **Value Extraction**: Narrative summaries, incident descriptions, and textual values are extracted in the target language (`en`, `es`, `ca`, or `hi`). Hindi prompts instruct keeping Devanagari facts without translating to English while preserving English technical terms/IDs.
-- **Strict Hindi Validation & Font Caveat**: Hindi fills require all schema keys, valid enums/types, and reject extra keys (`validate_json_schema(..., require_required=True, forbid_extra=True)`). Standard PDF forms using `/Helv` Type1 WinAnsi fonts emit `pypdf` encoding warnings while still storing UTF Devanagari strings in `/V`.
+- **Value Extraction**: Narrative summaries, incident descriptions, and textual values are extracted in the target language (`en`, `es`, `ca`, `hi`, or `zh-Hans`). Hindi and Simplified Chinese prompts instruct keeping source-script facts without translating to English while preserving English technical terms/IDs and enforce `MM/DD/YYYY` / `HH:MM` date-time formatting.
+- **Strict Non-Latin Validation & Font Caveat**: Hindi and Simplified Chinese fills require all schema keys, valid enums/types, and reject extra keys (`validate_json_schema(..., require_required=True, forbid_extra=True)`). Standard PDF forms using `/Helv` Type1 WinAnsi fonts emit `pypdf` encoding warnings while still storing UTF Devanagari or Chinese strings in `/V`.
 - **Boolean / Checkbox Consistency**: Checkbox rules remain strictly mapped (`Yes` / `Off`) to maintain compatibility with `pypdf` widget appearance states.
 
 ### 2.2 Context Adaptation
-- **User Profile Context**: When `include_profile_context` is set, the profile is added as the form's preparer (see `docs/PROFILE_CONTEXT.md`). The extra prompt rule and the `<form_preparer>` labels are localized per language in `_PREPARER_TEXT` (`filler.py`): `Name` / `Position/Title`, `Nombre` / `Cargo/Título`, `Nom` / `Càrrec/Títol`, `नाम` / `पद/शीर्षक`.
+- **User Profile Context**: When `include_profile_context` is set, the profile is added as the form's preparer (see `docs/PROFILE_CONTEXT.md`). The extra prompt rule and the `<form_preparer>` labels are localized per language in `_PREPARER_TEXT` (`filler.py`): `Name` / `Position/Title`, `Nombre` / `Cargo/Título`, `Nom` / `Càrrec/Títol`, `नाम` / `पद/शीर्षक`, `姓名` / `职务/头衔`.
 - **Weather Intelligence**: Hourly weather metrics (temperature, relative humidity, precipitation, wind speed) format with localized units and Spanish/English metric names.
 - **Geocoding / ZIP Code**: Nominatim address lookup parses queries in either language, extracting postal codes and place names.
-- **Voice Language Routing & Analytics**: Explicit `language` (`hi`, `en`, `es`, `ca`, or `auto`/omitted for auto-detection) propagates across `POST /forms/transcribe`, `POST /input/voice`, Celery `transcribe_audio`, and `WS /ws/transcribe`. Analytics (`app/services/form.py`) preserves Devanagari combining marks (`_DEVANAGARI_MARKS`) so Hindi terms are not split across vowel signs.
+- **Voice Language Routing & Analytics**: Explicit `language` (`en`, `es`, `ca`, `hi`, `zh-Hans`, or `auto`/omitted for auto-detection) propagates across `POST /forms/transcribe`, `POST /input/voice`, Celery `transcribe_audio`, and `WS /ws/transcribe` (converting `zh-Hans` → `zh` only at Whisper engines). Analytics (`app/services/form.py`) preserves Devanagari combining marks (`_DEVANAGARI_MARKS`) and segments unspaced Han runs on stop-particles to retain meaningful 2-character Chinese terms (e.g. `火灾`, `消防`, `现场`) without external dependencies.
 
 ---
 
@@ -86,7 +92,7 @@ Catalan:
 }
 ```
 
-Hindi (requires configured provider or `LLM_HINDI_MODELS` opt-in for validated local weights):
+Hindi (requires configured provider or `LLM_HINDI_MODELS` / `LLM_LANGUAGE_MODELS` opt-in for validated local weights):
 ```json
 {
   "template_id": 1,
@@ -97,10 +103,21 @@ Hindi (requires configured provider or `LLM_HINDI_MODELS` opt-in for validated l
 }
 ```
 
-### Hindi Voice Transcription
-- `POST /api/v1/forms/transcribe?language=hi` (multipart `audio`)
-- `POST /api/v1/input/voice` (multipart `audio_file` + form field `language=hi`)
-- `WS /ws/transcribe?language=hi&translate=false` (retains Devanagari transcript; omitting `language` or using `language=auto` keeps automatic detection)
+Simplified Chinese (rejects `qwen2.5:1.5b`; requires configured hosted provider or `LLM_LANGUAGE_MODELS="zh-Hans=<model>"` opt-in for local models):
+```json
+{
+  "template_id": 1,
+  "input_text": "4号消防车抵达主街建筑火灾现场。",
+  "provider": "gemini",
+  "model": "gemini-2.5-flash",
+  "language": "zh-Hans"
+}
+```
+
+### Hindi & Simplified Chinese Voice Transcription
+- `POST /api/v1/forms/transcribe?language=hi` / `?language=zh-Hans` (multipart `audio`)
+- `POST /api/v1/input/voice` (multipart `audio_file` + form field `language=hi` or `language=zh-Hans`)
+- `WS /ws/transcribe?language=hi&translate=false` / `?language=zh-Hans&translate=false` (omitting `language` or using `language=auto` keeps automatic detection; `zh-Hans` maps to `zh` at the Whisper engine boundary)
 
 ### Asynchronous Form Fill (`POST /api/v1/forms/jobs`)
 ```json
@@ -119,8 +136,9 @@ To introduce a new language (e.g., French `fr`):
 1. Add the language code to `SupportedLanguage` in `app/api/schemas/enums.py`.
 2. Add a localized prompt file under `app/services/form_filler/prompts/prompt_<lang>.txt`. Keep the same 12 numbered rules: the profile rule is appended as rule 13.
 3. Add the language to `_PREPARER_TEXT` in `app/services/form_filler/filler.py` (rule 13 plus the `name` / `position` labels).
-4. Add its common words to `_STOPWORDS` in `app/services/form.py`, so they don't show up in Common Terms (and extend `_DEVANAGARI_MARKS` if a new script uses non-`\w` combining marks).
-5. Update `contracts/schemas/enums.yaml` and the `language` descriptions in `contracts/schemas/form-record.yaml`.
-6. Frontend: add `locales/<lang>.ts`, the language code to `SUPPORTED_LANGUAGES`, and its entries in the language label and date-locale maps.
+4. Add its common words to `_STOPWORDS` in `app/services/form.py`, so they don't show up in Common Terms (and extend `_DEVANAGARI_MARKS` or Han segmentation if a script requires non-`\w` handling).
+5. If local LLM or Whisper models require verification gating, add entries to `_LLM_POLICIES` (`app/services/llm/language_support.py`) and `_WHISPER_POLICIES` (`app/services/whisper.py`), configurable via `LLM_LANGUAGE_MODELS` / `WHISPER_LANGUAGE_MODELS`.
+6. Update `contracts/schemas/enums.yaml` and the `language` descriptions in `contracts/schemas/form-record.yaml`, `contracts/path/forms.yaml`, and `contracts/path/input.yaml`.
+7. Frontend: add `locales/<lang>.ts`, the language code to `SUPPORTED_LANGUAGES`, and its entries in the language label and date-locale maps.
 
 `tests/test_form_filler.py::test_every_supported_language_has_a_prompt_and_preparer_text` fails if step 2 or 3 is missing, and `tests/test_form_service.py::test_every_supported_language_has_stopwords` if step 4 is.

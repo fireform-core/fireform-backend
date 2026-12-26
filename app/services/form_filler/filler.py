@@ -19,7 +19,7 @@ from app.api.schemas.enums import SupportedLanguage
 from app.models.models import Profile
 from app.services import llm
 from app.services.llm.base import parse_json_object, validate_json_schema
-from app.services.llm.language_support import normalize_supported_language
+from app.services.llm.language_support import normalize_supported_language, strict_schema_for_language
 
 from . import template
 from .geometry import CHECKBOX, RADIOBUTTON, SIGNATURE, drop_null_parents, on_state, page_widgets
@@ -27,8 +27,18 @@ from .geometry import CHECKBOX, RADIOBUTTON, SIGNATURE, drop_null_parents, on_st
 _PROMPT_DIR = os.path.join(os.path.dirname(__file__), "prompts")
 
 
+def _canonical_language_code(language: str | None) -> str:
+    raw = (language or "").strip()
+    if not raw:
+        return "en"
+    try:
+        return SupportedLanguage(raw).value
+    except ValueError:
+        return raw.lower()
+
+
 def get_base_prompt(language: str = "en") -> str:
-    lang = language.lower() if language else "en"
+    lang = _canonical_language_code(language)
     prompt_file = os.path.join(_PROMPT_DIR, f"prompt_{lang}.txt")
     if os.path.isfile(prompt_file):
         with open(prompt_file, "r", encoding="utf-8") as f:
@@ -44,6 +54,7 @@ PROMPT_EN = get_base_prompt("en")
 PROMPT_ES = get_base_prompt("es")
 PROMPT_CA = get_base_prompt("ca")
 PROMPT_HI = get_base_prompt("hi")
+PROMPT_ZH_HANS = get_base_prompt(SupportedLanguage.zh_hans.value)
 PROMPT = PROMPT_EN
 
 
@@ -91,6 +102,15 @@ _PREPARER_TEXT = {
         "name": "नाम",
         "position": "पद/शीर्षक",
     },
+    "zh-Hans": {
+        "rule": (
+            "13. <form_preparer> 模块表示填写此表格的人员。仅用于填写 'Prepared by' 姓名和职务/头衔字段，"
+            "且仅在事件叙述未说明填表人时使用。切勿将该人员放入任何表格、联系人列表、任务分配或其他字段中。"
+            "所有其他字段仍必须仅来自事件叙述。"
+        ),
+        "name": "姓名",
+        "position": "职务/头衔",
+    },
 }
 
 
@@ -100,7 +120,7 @@ def append_profile_context(prompt: str, profile: Profile = None, language: str =
     if not profile:
         return prompt
 
-    text = _PREPARER_TEXT.get((language or "en").lower(), _PREPARER_TEXT["en"])
+    text = _PREPARER_TEXT.get(_canonical_language_code(language), _PREPARER_TEXT["en"])
     block = (
         "<form_preparer>\n"
         f"{text['name']}: {profile.name}\n"
@@ -140,7 +160,7 @@ def fill(
     response_text = call_model(prompt, schema, model, provider, **call_kwargs)
 
     parsed_output = json.loads(parse_json_object(response_text))
-    strict = (lang is SupportedLanguage.hi) if strict_schema is None else strict_schema
+    strict = strict_schema_for_language(lang) if strict_schema is None else strict_schema
     validate_json_schema(parsed_output, schema, require_required=strict, forbid_extra=strict)
 
     # Tables come back as arrays of rows; map them to widget names

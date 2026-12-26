@@ -151,7 +151,13 @@ def test_speech_after_a_pause(client, monkeypatch, stream, whisper_fails, expect
 
 @pytest.mark.parametrize(
     "query_lang, error_code",
-    [("hi", "UNSUPPORTED_LANGUAGE_MODEL"), ("xx", "UNSUPPORTED_LANGUAGE")],
+    [
+        ("hi", "UNSUPPORTED_LANGUAGE_MODEL"),
+        ("zh-Hans", "UNSUPPORTED_LANGUAGE_MODEL"),
+        ("xx", "UNSUPPORTED_LANGUAGE"),
+        ("zh", "UNSUPPORTED_LANGUAGE"),
+        ("zh-Hant", "UNSUPPORTED_LANGUAGE"),
+    ],
 )
 def test_ws_transcribe_rejects_invalid_or_unsuitable_language(client, monkeypatch, query_lang, error_code):
     monkeypatch.setattr("app.api.routes.streaming.FIREFORM_STREAMING_ENABLED", True)
@@ -159,6 +165,7 @@ def test_ws_transcribe_rejects_invalid_or_unsuitable_language(client, monkeypatc
     monkeypatch.setattr("app.api.routes.streaming.check_whisper_available", lambda: True)
     monkeypatch.setattr("app.services.whisper.WHISPER_MODEL", "Systran/faster-whisper-tiny")
     monkeypatch.setattr("app.core.config.WHISPER_HINDI_MODELS", "")
+    monkeypatch.setattr("app.core.config.WHISPER_LANGUAGE_MODELS", "")
 
     with client.websocket_connect(f"/api/v1/ws/transcribe?language={query_lang}&translate=false") as ws:
         data = ws.receive_json()
@@ -169,6 +176,8 @@ def test_ws_transcribe_rejects_invalid_or_unsuitable_language(client, monkeypatc
     "query_lang, text, expected_rest_lang",
     [
         ("hi", "मुख्य मार्ग पर आग लगी है।", "hi"),
+        ("zh-Hans", "主街发生火灾。", "zh"),
+        ("zh-hans", "主街发生火灾。", "zh"),
         ("auto", "Fire on Oak St.", None),
     ],
 )

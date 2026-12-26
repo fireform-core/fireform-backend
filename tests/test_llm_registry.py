@@ -963,6 +963,28 @@ class TestLLMEndpoints:
         )
         assert resp.status_code == 200 and resp.json()["ok"] is True
 
+    def test_mandarin_model_listing_and_probe(self, client, test_llm, test_registry, ollama_offers, monkeypatch):
+        ollama_offers("qwen2.5:1.5b", "qwen2.5:3b")
+        resp = client.get(f"{API_PREFIX}/system/llm/models?language=zh-hans")
+        assert resp.status_code == 200
+        ollama = resp.json()["providers"][0]
+        assert "downloadable" not in ollama
+        by_name = {m["name"]: m for m in ollama["models"]}
+        assert by_name["qwen2.5:1.5b"]["language_compatible"] is False
+        assert by_name["qwen2.5:3b"]["language_compatible"] is False
+
+        monkeypatch.setattr("app.core.config.LLM_LANGUAGE_MODELS", "zh-Hans=qwen2.5:3b")
+        resp = client.get(f"{API_PREFIX}/system/llm/models?language=zh-Hans")
+        by_name = {m["name"]: m for m in resp.json()["providers"][0]["models"]}
+        assert (by_name["qwen2.5:1.5b"]["language_compatible"], by_name["qwen2.5:3b"]["language_compatible"]) == (False, True)
+        for bad_lang in ("zh", "zh-Hant"):
+            assert client.get(f"{API_PREFIX}/system/llm/models?language={bad_lang}").status_code == 422
+
+        called = []
+        monkeypatch.setattr(test_llm, "_generate", lambda *a: called.append(a))
+        rejected = client.post(f"{API_PREFIX}/system/llm/test", json={"model": "qwen2.5:1.5b", "language": "zh-Hans"})
+        assert (rejected.json()["ok"], rejected.json()["error_code"], called) == (False, "UNSUPPORTED_LANGUAGE_MODEL", [])
+
     def test_fill_refuses_model_the_provider_lacks(self, client, db, ollama_offers):
         """Refused before anything is stored, including the input for input_text."""
         ollama_offers("qwen2.5:1.5b")

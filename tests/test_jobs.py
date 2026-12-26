@@ -290,3 +290,34 @@ class TestJobEndpoints:
     def test_task_records_unsupported_hindi_model(self, client, db):
         job = self._run_fill_task(client, db, "सेक्टर 4 में आग", language="hi")
         assert (job.status, job.error["error_code"]) == (JobStatus.failed, "UNSUPPORTED_LANGUAGE_MODEL")
+
+    @patch("app.api.routes.jobs.fill_form_task")
+    def test_submit_async_form_fill_mandarin(self, mock_task, client, db, test_llm, monkeypatch):
+        tpl_id = self._seed_template(client)
+        input_id = self._seed_input(db, transcript="4区发生火灾。")
+        for bad_lang in ("zh", "zh-Hant"):
+            bad_resp = client.post(f"{API_PREFIX}/forms/jobs", json={
+                "template_ids": [tpl_id], "input_id": str(input_id), "language": bad_lang,
+            })
+            assert bad_resp.status_code == 422
+
+        rejected = client.post(f"{API_PREFIX}/forms/jobs", json={
+            "template_ids": [tpl_id], "input_id": str(input_id), "language": "zh-Hans",
+        })
+        assert (rejected.status_code, rejected.json()["error_code"]) == (422, "UNSUPPORTED_LANGUAGE_MODEL")
+        mock_task.apply_async.assert_not_called()
+
+        monkeypatch.setattr("app.core.config.LLM_LANGUAGE_MODELS", "zh-Hans=qwen2.5:3b")
+        monkeypatch.setattr(test_llm, "list_models", lambda: [ModelInfo(name="qwen2.5:3b")])
+        ok = client.post(f"{API_PREFIX}/forms/jobs", json={
+            "template_ids": [tpl_id], "input_id": str(input_id), "model": "qwen2.5:3b", "language": "zh-hans",
+        })
+        assert ok.status_code == 200
+        mock_task.apply_async.assert_called_once_with(
+            (tpl_id, "4区发生火灾。", str(input_id), "qwen2.5:3b", "ollama", "zh-Hans", None),
+            task_id=ok.json()["jobs"][0]["job_id"],
+        )
+
+    def test_task_records_unsupported_mandarin_model(self, client, db):
+        job = self._run_fill_task(client, db, "4区发生火灾", language="zh-Hans")
+        assert (job.status, job.error["error_code"]) == (JobStatus.failed, "UNSUPPORTED_LANGUAGE_MODEL")

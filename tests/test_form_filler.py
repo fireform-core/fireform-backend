@@ -195,12 +195,16 @@ def test_get_base_prompt_languages():
     es_prompt = filler.get_base_prompt("es")
     ca_prompt = filler.get_base_prompt("ca")
     hi_prompt = filler.get_base_prompt("hi")
+    zh_prompt = filler.get_base_prompt("zh-Hans")
     assert "FEMA ICS" in en_prompt
     assert "motor de llenado" in es_prompt
     assert "motor d'emplenament" in ca_prompt
     assert "देवनागरी" in hi_prompt and "अंग्रेज़ी में अनुवाद न करें" in hi_prompt
+    assert "简体中文" in zh_prompt and "MM/DD/YYYY" in zh_prompt
+    assert filler.get_base_prompt("zh-hans") == zh_prompt
     assert filler.PROMPT_CA == ca_prompt
     assert filler.PROMPT_HI == hi_prompt
+    assert filler.PROMPT_ZH_HANS == zh_prompt
     # Default fallback to en
     assert filler.get_base_prompt("unsupported") == en_prompt
 
@@ -241,6 +245,18 @@ def test_build_prompt_multilingual():
     assert "13. <form_preparer> ब्लॉक" in prompt_hi
     assert prompt_hi.startswith(filler.PROMPT_HI.split("<rules>")[0])
 
+    zh_profile = Profile(name="李明", profession="Firefighter", role="通信部门负责人")
+    prompt_zh = filler.build_prompt(
+        "主街火灾 (US-EPA-R4-2026-0707) VHF Ch 1",
+        schema,
+        "应急通信计划",
+        zh_profile,
+        language="zh-hans",
+    )
+    assert "<form_preparer>\n姓名: 李明\n职务/头衔: 通信部门负责人\n</form_preparer>\n\n<incident_narrative>" in prompt_zh
+    assert "13. <form_preparer> 模块" in prompt_zh
+    assert prompt_zh.startswith(filler.PROMPT_ZH_HANS.split("<rules>")[0])
+
 
 def test_build_prompt_without_profile_is_unchanged():
     schema = {"properties": {"Incident_Name": {"type": "string"}}}
@@ -252,7 +268,7 @@ def test_build_prompt_without_profile_is_unchanged():
 
 def test_preparer_rule_follows_the_last_base_rule():
     # The preparer rule is numbered 13; a new base rule must renumber it
-    for language in ("en", "es", "ca", "hi"):
+    for language in ("en", "es", "ca", "hi", "zh-Hans"):
         rules = filler.get_base_prompt(language).split("<rules>")[1].split("</rules>")[0]
         last = [line for line in rules.splitlines() if line.strip()][-1]
         assert last.startswith("12. "), language
@@ -295,15 +311,16 @@ def test_every_supported_language_has_a_prompt_and_preparer_text():
         assert set(filler._PREPARER_TEXT[language.value]) == set(filler._PREPARER_TEXT["en"]), language.value
 
 
-def test_build_prompt_and_fill_reject_unsupported_language_without_english_fallback(tmp_path):
+@pytest.mark.parametrize("bad_lang", ["fr", "zh", "zh-Hant"])
+def test_build_prompt_and_fill_reject_unsupported_language_without_english_fallback(tmp_path, bad_lang):
     with pytest.raises(AppError) as prompt_exc:
-        filler.build_prompt("Texte en français.", {"properties": {"Name": {"type": "string"}}}, language="fr")
+        filler.build_prompt("Narrative", {"properties": {"Name": {"type": "string"}}}, language=bad_lang)
     assert prompt_exc.value.status_code == 422
     assert prompt_exc.value.error_code == "UNSUPPORTED_LANGUAGE"
 
     pdf_path = _radio_form(tmp_path / "radio.pdf")
     with patch.object(filler, "call_model") as call, pytest.raises(AppError) as fill_exc:
-        filler.fill(pdf_path, "Texte en français.", str(tmp_path / "out.pdf"), language="fr")
+        filler.fill(pdf_path, "Narrative", str(tmp_path / "out.pdf"), language=bad_lang)
     assert fill_exc.value.status_code == 422
     assert fill_exc.value.error_code == "UNSUPPORTED_LANGUAGE"
     call.assert_not_called()
@@ -355,6 +372,7 @@ def test_fill_hindi_devanagari_and_mixed_english_terms_writes_pdf(tmp_path):
     assert "HZM-01" in fields["Methods of Contact phone pager cell etcRow2"]["/V"]
 
 
+@pytest.mark.parametrize("language", ["hi", "zh-Hans"])
 @pytest.mark.parametrize(
     "bad_payload",
     [
@@ -366,7 +384,7 @@ def test_fill_hindi_devanagari_and_mixed_english_terms_writes_pdf(tmp_path):
     ],
     ids=["malformed-json", "missing-required", "extra-key", "invalid-enum", "wrong-type"],
 )
-def test_fill_hindi_strict_schema_rejects_invalid_model_output_before_write_pdf(tmp_path, bad_payload):
+def test_fill_strict_schema_rejects_invalid_model_output_before_write_pdf(tmp_path, language, bad_payload):
     pdf_path = _radio_form(tmp_path / "radio.pdf")
     out_path = tmp_path / "should_not_exist.pdf"
     with (
@@ -374,7 +392,43 @@ def test_fill_hindi_strict_schema_rejects_invalid_model_output_before_write_pdf(
         patch.object(filler, "write_pdf") as write_mock,
         pytest.raises(LLMResponseError),
     ):
-        filler.fill(pdf_path, "रमेश कुमार आपातकालीन कक्ष में भर्ती हैं।", str(out_path), language="hi")
+        filler.fill(pdf_path, "Narrative", str(out_path), language=language)
     write_mock.assert_not_called()
     assert not out_path.exists()
+
+
+def test_fill_mandarin_simplified_chinese_and_mixed_english_terms_writes_pdf(tmp_path):
+    schema, _, _ = template.create_template(ICS_205A)
+    answer = {k: ([] if v.get("type") == "array" else "") for k, v in schema["properties"].items()}
+    answer.update({
+        "1 Incident Name_9": "微风松林脱轨事故 (US-EPA-R4-2026-0707)",
+        "Date From": "07/07/2026",
+        "Date To": "07/08/2026",
+        "Time From": "18:00",
+        "Time To": "06:00",
+        "4 Prepared by Name": "R. Lee",
+        "PositionTitle_8": "通信部门负责人",
+        "IAP Page_5": "6",
+        "DateTime_9": "07/07/2026 16:30",
+        TABLE: [
+            {
+                "Incident_Assigned_Position": "事故总指挥 (County Fire)",
+                "Name_Alphabetized": "Chief J. Thomas",
+                "Method_s_of_Contact_phone_pager_cell_etc": "手机: 555-0101 / 无线电频道 1 / 车辆: FIRE-CMD-1",
+            }
+        ],
+    })
+    out_path = tmp_path / "zh_hans_ics205a.pdf"
+    narrative = "2026年7月7日 18:00 微风松林脱轨事故 (US-EPA-R4-2026-0707)，FIRE-CMD-1。"
+
+    with patch.object(filler, "call_model", return_value=json.dumps(answer, ensure_ascii=False)) as call:
+        result = filler.fill(
+            ICS_205A, narrative, str(out_path), model="qwen2.5:3b", description="通信名单", language="zh-hans"
+        )
+
+    assert call.call_args.kwargs["language"] == "zh-Hans"
+    assert result["values"]["Incident Assigned PositionRow1"] == "事故总指挥 (County Fire)"
+    fields = PdfReader(str(out_path)).get_fields()
+    assert fields["1 Incident Name_9"]["/V"] == "微风松林脱轨事故 (US-EPA-R4-2026-0707)"
+    assert "FIRE-CMD-1" in fields["Methods of Contact phone pager cell etcRow1"]["/V"]
 

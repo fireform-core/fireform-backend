@@ -192,3 +192,48 @@ def test_local_stream_hindi_availability_and_devanagari(monkeypatch, weights_ava
             pass
     assert data["text"] == "दमकल वाहन पांच रवाना"
     assert seen_lang and all(lang == "hi" for lang in seen_lang)
+
+
+@pytest.mark.parametrize("weights_available", [False, True])
+def test_local_whisper_and_stream_map_mandarin_to_zh(monkeypatch, weights_available):
+    from app.api.routes import streaming
+
+    fake_model = MagicMock()
+    fake_model.transcribe.return_value = (
+        [type("Seg", (), {"end": 1.5, "text": "  主街发生火灾  "})()],
+        None,
+    )
+    monkeypatch.setattr(whisper, "WHISPER_ENABLED", True)
+    monkeypatch.setattr(whisper, "WHISPER_LOCAL", True)
+    monkeypatch.setattr(whisper_local, "is_available", lambda: True)
+    monkeypatch.setattr(whisper_local, "_get_model", lambda: fake_model)
+
+    assert whisper.call_whisper_asr(_wav(1.5), "zh.wav", "audio/wav", language="zh-Hans") == "主街发生火灾"
+    assert fake_model.transcribe.call_args.kwargs["language"] == "zh"
+
+    monkeypatch.setattr(streaming, "FIREFORM_STREAMING_ENABLED", True)
+    monkeypatch.setattr(streaming, "WHISPER_ENABLED", True)
+    monkeypatch.setattr(streaming, "WHISPER_LOCAL", True)
+    monkeypatch.setattr(streaming, "check_whisper_available", lambda: weights_available)
+    monkeypatch.setattr(whisper.whisper_local, "is_available", lambda: weights_available)
+
+    seen_lang = []
+    monkeypatch.setattr(
+        whisper_local,
+        "_segments",
+        lambda samples, language=None: (
+            seen_lang.append(language) or [(len(samples) / RATE, "5号消防车出动")]
+        ) if len(samples) else [],
+    )
+
+    with TestClient(app).websocket_connect("/api/v1/ws/transcribe?language=zh-Hans&translate=false") as ws:
+        if not weights_available:
+            data = ws.receive_json()
+            assert (data["type"], data["error_code"]) == ("error", "WHISPER_UNAVAILABLE")
+            return
+        ws.send_bytes(_pcm(1.5))
+        ws.send_text(json.dumps({"action": "stop"}))
+        while (data := ws.receive_json())["type"] != "final":
+            pass
+    assert data["text"] == "5号消防车出动"
+    assert seen_lang and all(lang == "zh" for lang in seen_lang)

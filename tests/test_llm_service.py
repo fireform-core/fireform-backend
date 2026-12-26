@@ -1589,6 +1589,51 @@ class TestHindiLanguageSupportAndSchemaValidation:
             validate_model_for_language(LLMProvider.ollama, "qwen2.5:1.5b", "hi")
         assert (exc.value.status_code, exc.value.error_code) == (422, "UNSUPPORTED_LANGUAGE_MODEL")
 
+    def test_language_normalization_and_compatibility_rules_for_mandarin(self, monkeypatch):
+        from app.api.schemas.enums import SupportedLanguage
+        from app.core.errors.base import AppError
+        from app.services.llm.language_support import (
+            check_model_language_support,
+            normalize_supported_language,
+            requires_language_check,
+            strict_schema_for_language,
+            validate_model_for_language,
+        )
+
+        for raw in ("zh-Hans", "zh-hans", "ZH-HANS"):
+            norm = normalize_supported_language(raw)
+            assert (norm, norm.value) == (SupportedLanguage.zh_hans, "zh-Hans")
+        for bad in ("zh", "zh-Hant", ""):
+            with pytest.raises(AppError) as exc:
+                normalize_supported_language(bad)
+            assert (exc.value.status_code, exc.value.error_code) == (422, "UNSUPPORTED_LANGUAGE")
+
+        assert strict_schema_for_language("zh-Hans") is True
+        assert strict_schema_for_language("hi") is True
+        assert strict_schema_for_language("en") is False
+        assert requires_language_check("zh-Hans") is True
+        assert requires_language_check("es") is False
+
+        monkeypatch.setattr("app.core.config.LLM_LANGUAGE_MODELS", "")
+        for blocked in ("qwen2.5:0.5b", "qwen2.5:1.5b", "qwen2.5:3b", "qwen2.5:7b", "llama3.2:3b"):
+            ok, reason = check_model_language_support(LLMProvider.ollama, blocked, "zh-Hans")
+            assert ok is False and reason
+        assert check_model_language_support(LLMProvider.gemini, "gemini-2.5-flash", "zh-Hans") == (True, None)
+
+        monkeypatch.setattr("app.core.config.LLM_LANGUAGE_MODELS", "zh-Hans=qwen2.5:3b,qwen2.5:7b")
+        assert check_model_language_support(LLMProvider.ollama, "qwen2.5:3b", "zh-Hans") == (True, None)
+        assert check_model_language_support(LLMProvider.ollama, "qwen2.5:7b", "zh-Hans") == (True, None)
+        assert check_model_language_support(LLMProvider.ollama, "qwen2.5:1.5b", "zh-Hans")[0] is False
+        assert check_model_language_support(LLMProvider.ollama, "llama3.2:3b", "zh-Hans")[0] is False
+
+        monkeypatch.setattr("app.core.config.LLM_LANGUAGE_MODELS", "zh-Hans=*")
+        assert check_model_language_support(LLMProvider.ollama, "qwen2.5:1.5b", "zh-Hans")[0] is False
+        assert check_model_language_support(LLMProvider.ollama, "qwen2.5:3b", "zh-Hans") == (True, None)
+
+        with pytest.raises(AppError) as exc:
+            validate_model_for_language(LLMProvider.ollama, "qwen2.5:1.5b", "zh-Hans")
+        assert (exc.value.status_code, exc.value.error_code) == (422, "UNSUPPORTED_LANGUAGE_MODEL")
+
     def test_generate_json_allows_omitted_required_fields_but_rejects_enum_violation(self):
         llm = _openai_llm()
         schema = {

@@ -25,6 +25,7 @@ from app.services.whisper import (
     call_whisper_asr,
     check_whisper_available,
     ensure_whisper_for_language,
+    whisper_engine_language,
     whisper_lang_kwargs,
 )
 
@@ -162,8 +163,8 @@ async def websocket_transcribe(websocket: WebSocket) -> None:
         await _transcribe_locally(websocket, **whisper_lang_kwargs(norm_lang))
         return
 
-    # Connect to upstream faster-whisper-server WebSocket
-    upstream_ws_url = _build_whisper_ws_url(WHISPER_WS_URL, norm_lang)
+    # Connect to upstream faster-whisper-server WebSocket (map zh-Hans -> zh at engine boundary)
+    upstream_ws_url = _build_whisper_ws_url(WHISPER_WS_URL, whisper_engine_language(norm_lang))
     try:
         upstream_ws = await websockets.connect(
             upstream_ws_url,
@@ -359,7 +360,7 @@ _LOCAL_INTERIM_STEP_SECONDS = 1.0
 async def _transcribe_locally(websocket: WebSocket, language: str | None = None) -> None:
     """Same client protocol as the sidecar path, transcribed in this process."""
     loop = asyncio.get_running_loop()
-    transcriber = whisper_local.StreamingTranscriber(**whisper_lang_kwargs(language))
+    transcriber = whisper_local.StreamingTranscriber(**whisper_lang_kwargs(whisper_engine_language(language)))
     stopped = asyncio.Event()
 
     async def send_interims() -> None:

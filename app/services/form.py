@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 from sqlmodel import Session
 
-from app.api.schemas.enums import LLMProvider, SupportedLanguage
+from app.api.schemas.enums import LLMProvider
 from app.core import paths
 from app.core.config import DATA_DIR, FIREFORM_DESKTOP
 from app.core.errors.base import AppError
@@ -23,7 +23,7 @@ from app.models.models import Profile
 from app.services import llm
 from app.services.form_filler import filler
 from app.services.input import InputService
-from app.services.llm.language_support import normalize_supported_language
+from app.services.llm.language_support import normalize_supported_language, requires_language_check
 from app.services.pdf_signer import sign_pdf_if_configured
 
 logger = logging.getLogger(__name__)
@@ -69,6 +69,13 @@ _STOPWORDS = {
         "सकते", "पास", "बाद", "पहले", "बिना", "भी", "ही", "तो", "जो", "जिसे", "जिसने",
         "होता", "होती", "होते",
     },
+    "zh-Hans": {
+        "的", "了", "在", "是", "和", "与", "及", "或", "等", "于", "已", "被", "将", "把",
+        "从", "并", "而", "但", "为", "也", "都", "仍", "该", "此", "这", "那",
+        "我们", "他们", "它们", "这个", "那个", "这些", "那些", "进行", "发生", "出现",
+        "以及", "因为", "所以", "但是", "如果", "已经", "正在", "没有", "可以", "需要",
+        "报告", "表示", "目前", "随后", "因此", "其中", "同时", "通过",
+    },
 }
 
 # Spanish or Catalan stop words that are real words in an English report (a van, ALS, hay).
@@ -78,23 +85,41 @@ _ALSO_ENGLISH = {"als", "hay", "per", "son", "van"}
 # Devanagari combining marks (vowel signs, nukta, anusvara, visarga, virama) so
 # Python's re engine keeps whole Hindi words intact instead of splitting at matras.
 _DEVANAGARI_MARKS = "\u0900-\u0903\u093a-\u094f\u0951-\u0957\u0962-\u0963"
+_HAN_RANGE = "\u4e00-\u9fff"
 
-# Letters of any language plus optional Devanagari combining marks. Catalan also
+# Letters of any non-Han script plus optional Devanagari combining marks. Catalan also
 # has "·" inside words, like in "col·lisió".
-_WORD_UNIT = rf"(?:[^\W\d_][{_DEVANAGARI_MARKS}]*)+"
+_WORD_UNIT = rf"(?:[^\W\d_{_HAN_RANGE}][{_DEVANAGARI_MARKS}]*)+"
 _WORD = re.compile(
-    rf"(?<![\w{_DEVANAGARI_MARKS}])"
+    rf"(?<![^\W{_HAN_RANGE}])(?<![{_DEVANAGARI_MARKS}])"
     rf"{_WORD_UNIT}(?:·{_WORD_UNIT})*"
-    rf"(?![\w{_DEVANAGARI_MARKS}])"
+    rf"(?![^\W{_HAN_RANGE}])(?![{_DEVANAGARI_MARKS}])"
 )
+_HAN_RUN = re.compile(rf"[{_HAN_RANGE}]+")
+# Unambiguous Mandarin stop particles and connectors to segment unspaced Han runs
+# without adding heavy NLP dependencies or altering Latin/Devanagari tokenization.
+_ZH_SPLIT_TERMS = sorted(
+    _STOPWORDS["zh-Hans"] - {"等", "这", "那", "此", "该", "为", "从", "于"},
+    key=len,
+    reverse=True,
+)
+_ZH_STOP_SPLIT = re.compile("|".join(re.escape(term) for term in _ZH_SPLIT_TERMS))
 
 
 def _get_terms(narrative: str) -> list[str]:
-    """Words of a narrative that can be common terms: 3 to 15 letters, no stop words."""
-    words = _WORD.findall(narrative.lower())
+    """Words of a narrative that can be common terms (2-15 chars for Hanzi, 3-15 otherwise)."""
+    lowered = narrative.lower()
+    words = _WORD.findall(lowered)
     # The language isn't stored, so use the list that matches the most words (English on a tie)
     stopwords = max(_STOPWORDS.values(), key=lambda s: len((s - _ALSO_ENGLISH).intersection(words)))
-    return [w for w in words if 3 <= len(w) <= 15 and w not in stopwords]
+    terms = [w for w in words if 3 <= len(w) <= 15 and w not in stopwords]
+
+    zh_stops = _STOPWORDS["zh-Hans"]
+    for run in _HAN_RUN.findall(lowered):
+        for chunk in _ZH_STOP_SPLIT.split(run):
+            if 2 <= len(chunk) <= 15 and chunk not in zh_stops:
+                terms.append(chunk)
+    return terms
 
 
 class FormService:
@@ -163,7 +188,7 @@ class FormService:
     ) -> FormSubmission:
         lang = normalize_supported_language(language)
         registry = registry or llm.effective_registry(session)
-        if lang is SupportedLanguage.hi:
+        if requires_language_check(lang):
             choice = registry.resolve(provider, model, verify=False, language=lang.value)
             model, provider = choice.model, choice.provider
         resolved_pdf = paths._resolve_project_file(template.pdf_path)

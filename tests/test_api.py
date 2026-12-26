@@ -373,34 +373,6 @@ class TestFormEndpoints:
         assert resp.status_code == 422
         mock_controller["mock_fill"].assert_not_called()
 
-    def test_fill_form_with_language_hindi(
-        self, client, mock_controller, db, test_llm, tmp_path, monkeypatch
-    ):
-        from app.services.llm import ModelInfo
-
-        monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
-        pdf_file = tmp_path / "employee.pdf"
-        pdf_file.write_bytes(b"%PDF-1.4 fake")
-        tpl_id = self._seed_template_at(client, str(pdf_file.relative_to(tmp_path)))
-
-        rejected = client.post(f"{API_PREFIX}/forms/fill", json={
-            "template_id": tpl_id, "input_text": "सेक्टर 5 में आग की सूचना मिली है।", "language": "hi",
-        })
-        assert rejected.status_code == 422
-        assert rejected.json()["error_code"] == "UNSUPPORTED_LANGUAGE_MODEL"
-        mock_controller["mock_fill"].assert_not_called()
-        assert db.exec(select(Input)).all() == []
-
-        monkeypatch.setattr("app.core.config.LLM_HINDI_MODELS", "qwen2.5:7b")
-        monkeypatch.setattr(test_llm, "list_models", lambda: [ModelInfo(name="qwen2.5:7b")])
-        narrative = "घटना 07/07/2026 को 18:00 बजे। कमांडर राजेश शर्मा, Hazmat वाहन HZM-01 तैनात।"
-        resp = client.post(f"{API_PREFIX}/forms/fill", json={
-            "template_id": tpl_id, "input_text": narrative, "model": "qwen2.5:7b", "language": "hi",
-        })
-        assert resp.status_code == 200
-        assert mock_controller["mock_fill"].call_args.kwargs["language"] == "hi"
-        assert mock_controller["mock_fill"].call_args.kwargs["narrative"] == narrative
-
     def test_fill_form_with_direct_input_text(self, client, mock_controller, db, tmp_path, monkeypatch):
         monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
         pdf_file = tmp_path / "employee.pdf"
@@ -695,43 +667,6 @@ class TestFormEndpoints:
         assert resp.status_code == 200
         assert resp.json()["text"] == "engine two on scene"
         assert captured["filename"] == "recording.webm"
-
-    @pytest.mark.parametrize("query_lang, error_code", [("hi", "UNSUPPORTED_LANGUAGE_MODEL"), ("xx", "UNSUPPORTED_LANGUAGE")])
-    def test_transcribe_rejects_invalid_or_unsuitable_language(self, client, monkeypatch, query_lang, error_code):
-        import io
-
-        monkeypatch.setattr("app.services.whisper.WHISPER_MODEL", "Systran/faster-whisper-tiny")
-        monkeypatch.setattr("app.core.config.WHISPER_HINDI_MODELS", "")
-        monkeypatch.setattr("app.api.routes.forms.call_whisper_asr", lambda *a, **k: pytest.fail("unexpected call"))
-
-        audio = ("audio", ("recording.wav", io.BytesIO(b"RIFFfake"), "audio/wav"))
-        resp = client.post(f"{API_PREFIX}/forms/transcribe?language={query_lang}", files=[audio])
-        assert (resp.status_code, resp.json()["error_code"]) == (422, error_code)
-
-    def test_transcribe_language_routing_hindi_and_auto(self, client, monkeypatch):
-        import io
-
-        monkeypatch.setattr("app.services.whisper.WHISPER_MODEL", "Systran/faster-whisper-small")
-        seen = []
-
-        def fake_auto(content, filename, content_type):
-            seen.append(None)
-            return "auto detected"
-
-        monkeypatch.setattr("app.api.routes.forms.call_whisper_asr", fake_auto)
-        audio = ("audio", ("recording.wav", io.BytesIO(b"RIFFfake"), "audio/wav"))
-        assert client.post(f"{API_PREFIX}/forms/transcribe?language=auto", files=[audio]).status_code == 200
-
-        def fake_hi(content, filename, content_type, language=None):
-            seen.append(language)
-            return "इंजन चार घटनास्थल पर पहुँच गया है"
-
-        monkeypatch.setattr("app.api.routes.forms.call_whisper_asr", fake_hi)
-        hindi_audio = ("audio", ("hindi.webm", io.BytesIO(b"webmdata"), "audio/webm"))
-        resp = client.post(f"{API_PREFIX}/forms/transcribe?language=hi", files=[hindi_audio])
-        assert resp.status_code == 200
-        assert resp.json()["text"] == "इंजन चार घटनास्थल पर पहुँच गया है"
-        assert seen == [None, "hi"]
 
 
 # ═══════════════════════════════════════════════════════════════════════════

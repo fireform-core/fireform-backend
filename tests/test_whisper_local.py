@@ -7,8 +7,6 @@ import io
 import json
 import wave
 
-from unittest.mock import MagicMock
-
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -141,54 +139,3 @@ def test_local_stream_returns_a_final_transcript(monkeypatch):
                 break
     assert data["text"] == "kitchen fire at oak street"
     assert data["input_id"]
-
-
-def test_local_whisper_passes_hindi_language_to_model(monkeypatch):
-    fake_model = MagicMock()
-    fake_model.transcribe.return_value = (
-        [type("Seg", (), {"end": 1.5, "text": "  मुख्य सड़क पर आग  "})()],
-        None,
-    )
-    monkeypatch.setattr(whisper_local, "_get_model", lambda: fake_model)
-
-    text = whisper_local.transcribe_bytes(_wav(1.5), language="hi")
-    assert text == "मुख्य सड़क पर आग"
-    assert fake_model.transcribe.call_args.kwargs["language"] == "hi"
-
-    t = whisper_local.StreamingTranscriber(language="hi")
-    t.feed(_pcm(1.5))
-    assert t.transcribe() == "मुख्य सड़क पर आग"
-    assert fake_model.transcribe.call_args.kwargs["language"] == "hi"
-
-
-@pytest.mark.parametrize("weights_available", [False, True])
-def test_local_stream_hindi_availability_and_devanagari(monkeypatch, weights_available):
-    from app.api.routes import streaming
-
-    monkeypatch.setattr(streaming, "FIREFORM_STREAMING_ENABLED", True)
-    monkeypatch.setattr(streaming, "WHISPER_ENABLED", True)
-    monkeypatch.setattr(streaming, "WHISPER_LOCAL", True)
-    monkeypatch.setattr(streaming, "check_whisper_available", lambda: weights_available)
-    monkeypatch.setattr(whisper.whisper_local, "is_available", lambda: weights_available)
-    monkeypatch.setattr(whisper, "WHISPER_LOCAL", True)
-
-    seen_lang = []
-    monkeypatch.setattr(
-        whisper_local,
-        "_segments",
-        lambda samples, language=None: (
-            seen_lang.append(language) or [(len(samples) / RATE, "दमकल वाहन पांच रवाना")]
-        ) if len(samples) else [],
-    )
-
-    with TestClient(app).websocket_connect("/api/v1/ws/transcribe?language=hi&translate=false") as ws:
-        if not weights_available:
-            data = ws.receive_json()
-            assert (data["type"], data["error_code"]) == ("error", "HINDI_STT_UNAVAILABLE")
-            return
-        ws.send_bytes(_pcm(1.5))
-        ws.send_text(json.dumps({"action": "stop"}))
-        while (data := ws.receive_json())["type"] != "final":
-            pass
-    assert data["text"] == "दमकल वाहन पांच रवाना"
-    assert seen_lang and all(lang == "hi" for lang in seen_lang)

@@ -6,6 +6,9 @@
 # POST   /api/v1/templates/make-fillable
 # PUT    /api/v1/templates/{template_id}
 # DELETE /api/v1/templates/{template_id}
+# POST   /api/v1/templates/export
+# GET    /api/v1/templates/{template_id}/export
+# POST   /api/v1/templates/import
 
 templates:
   get:
@@ -365,3 +368,120 @@ template_by_id:
               $ref: "../schemas/common.yaml#/HTTPErrorDetail"
             example:
               detail: "Template not found"
+
+templates_export:
+  post:
+    operationId: exportTemplates
+    summary: Export one or more templates as a portable ZIP bundle
+    description: |
+      Exports the requested templates (or all templates if `template_ids` is
+      omitted or empty) into a downloadable `.fireform.zip` archive containing
+      `manifest.json` and each template's PDF under `pdfs/`.
+    tags:
+      - templates
+    requestBody:
+      required: false
+      content:
+        application/json:
+          schema:
+            $ref: "../schemas/template.yaml#/TemplateExportRequest"
+    responses:
+      "200":
+        description: Downloadable ZIP archive containing manifest.json and template PDFs
+        content:
+          application/zip:
+            schema:
+              type: string
+              format: binary
+      "404":
+        description: One or more requested templates or their PDF files were not found
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/HTTPErrorDetail"
+
+template_export_single:
+  get:
+    operationId: exportSingleTemplate
+    summary: Export a single template as a portable ZIP bundle
+    description: |
+      Exports a single template and its PDF as a downloadable `.fireform.zip`
+      archive compatible with `POST /api/v1/templates/import`.
+    tags:
+      - templates
+    parameters:
+      - name: template_id
+        in: path
+        required: true
+        description: Unique identifier of the template to export
+        schema:
+          type: integer
+    responses:
+      "200":
+        description: Downloadable ZIP archive containing manifest.json and template PDF
+        content:
+          application/zip:
+            schema:
+              type: string
+              format: binary
+      "404":
+        description: Template or its PDF file not found
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/HTTPErrorDetail"
+
+templates_import:
+  post:
+    operationId: importTemplates
+    summary: Import templates from a portable ZIP bundle
+    description: |
+      Validates a `.fireform.zip` bundle (`manifest.json` + PDFs under `pdfs/`),
+      verifies SHA-256 checksums and PDF headers, checks for path traversal and
+      archive size limits, and imports the templates atomically.
+    tags:
+      - templates
+    requestBody:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            required:
+              - file
+            properties:
+              file:
+                type: string
+                format: binary
+                description: Portable `.fireform.zip` template bundle (max 50 MB)
+              on_conflict:
+                $ref: "../schemas/template.yaml#/ImportConflictStrategy"
+              directory:
+                type: string
+                default: "data/inputs"
+                description: Project-relative directory where imported PDFs are stored
+    responses:
+      "200":
+        description: Import summary with imported, updated, and skipped templates
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/template.yaml#/TemplateImportResponse"
+      "400":
+        description: Invalid ZIP archive, missing manifest/PDF, checksum mismatch, or unsafe entry path
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/HTTPErrorDetail"
+      "413":
+        description: Archive or entry exceeds maximum allowed size
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+      "422":
+        description: Manifest schema validation failed
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/HTTPErrorDetail"

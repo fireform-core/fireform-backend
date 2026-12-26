@@ -1,18 +1,22 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
+from fastapi import HTTPException
 from sqlmodel import Session
 
 from app.api.schemas.templates import (
     ExtractedField,
+    ImportConflictStrategy,
     MakeFillableResponse,
     TemplateCreate,
+    TemplateImportResponse,
+    TemplateImportSkipped,
     TemplateResponse,
     TemplateUpdate,
     TemplateUploadResponse,
 )
 from app.core import paths
-from app.core.config import FIREFORM_DESKTOP, SEED_TEMPLATE_PDF_PATH
+from app.core.config import DEFAULT_TEMPLATE_DIR, FIREFORM_DESKTOP, SEED_TEMPLATE_PDF_PATH
 from app.core.errors.base import AppError
 from app.core.pdf_utils import _count_pdf_widgets, _extract_pdf_fields
 from app.db.repositories import (
@@ -26,6 +30,11 @@ from app.db.repositories import (
 from app.models import Template
 from app.services.commonforms_compat import patch_commonforms_detector
 from app.services.form_filler.template import create_template as extract_pdf_template
+from app.services.template_bundle import (
+    build_template_bundle,
+    parse_template_bundle,
+    slugify_filename,
+)
 
 
 class TemplateService:
@@ -253,3 +262,181 @@ class TemplateService:
         response = TemplateResponse.model_validate(updated)
         response.field_count = self._calculate_field_count(updated.fields, updated.pdf_path)
         return response
+
+    def export_templates_bundle(
+        self, session: Session, template_ids: list[int] | None = None
+    ) -> tuple[bytes, str]:
+        all_templates = repo_list_templates(session)
+        by_id = {t.id: t for t in all_templates if t.id is not None}
+
+        if template_ids:
+            # Preserve caller order and deduplicate
+            selected: list[Template] = []
+            seen: set[int] = set()
+            missing: list[int] = []
+            for tid in template_ids:
+                if tid in seen:
+                    continue
+                seen.add(tid)
+                tpl = by_id.get(tid)
+                if tpl is None:
+                    missing.append(tid)
+                else:
+                    selected.append(tpl)
+            if missing:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Template(s) not found: {missing}",
+                )
+        else:
+            selected = all_templates
+
+        items = [(t, self.resolve_pdf_path(t.pdf_path)) for t in selected]
+        return build_template_bundle(items)
+
+    def _next_available_name(self, base_name: str, existing_names: set[str]) -> str:
+        if base_name not in existing_names:
+            return base_name
+        candidate = f"{base_name} (imported)"
+        if candidate not in existing_names:
+            return candidate
+        counter = 2
+        while f"{base_name} (imported {counter})" in existing_names:
+            counter += 1
+        return f"{base_name} (imported {counter})"
+
+    def _write_pdf_unique(self, target_dir: Path, slug: str, pdf_bytes: bytes) -> Path:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target_path = target_dir / f"{slug}.pdf"
+        if target_path.exists():
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            target_path = target_dir / f"{slug}_{timestamp}.pdf"
+            counter = 1
+            while target_path.exists():
+                target_path = target_dir / f"{slug}_{timestamp}_{counter}.pdf"
+                counter += 1
+        target_path.write_bytes(pdf_bytes)
+        return target_path
+
+    def import_templates_bundle(
+        self,
+        session: Session,
+        archive_bytes: bytes,
+        on_conflict: ImportConflictStrategy = ImportConflictStrategy.rename,
+        directory: str = DEFAULT_TEMPLATE_DIR,
+    ) -> TemplateImportResponse:
+        manifest, pdfs = parse_template_bundle(archive_bytes)
+        target_dir = paths._resolve_target_directory(directory)
+
+        existing_templates = repo_list_templates(session)
+        by_name: dict[str, Template] = {}
+        for t in existing_templates:
+            # Keep the newest if duplicates already exist
+            by_name.setdefault(t.name, t)
+        existing_names = set(by_name.keys())
+
+        written_files: list[Path] = []
+        old_pdfs_to_cleanup: list[tuple[Template, Path]] = []
+        imported_models: list[Template] = []
+        updated_models: list[Template] = []
+        skipped: list[TemplateImportSkipped] = []
+
+        try:
+            for entry in manifest.templates:
+                existing = by_name.get(entry.name)
+
+                if existing is not None and on_conflict is ImportConflictStrategy.skip:
+                    skipped.append(
+                        TemplateImportSkipped(
+                            name=entry.name,
+                            reason="A template with this name already exists.",
+                        )
+                    )
+                    continue
+
+                pdf_bytes = pdfs[entry.pdf_file]
+                new_pdf_path = self._write_pdf_unique(
+                    target_dir, slugify_filename(entry.name), pdf_bytes
+                )
+                written_files.append(new_pdf_path)
+                storable_path = paths.make_storable_path(new_pdf_path)
+
+                if existing is not None and on_conflict is ImportConflictStrategy.overwrite:
+                    if existing.pdf_path:
+                        try:
+                            old_pdf = self.resolve_pdf_path(existing.pdf_path)
+                            if old_pdf != new_pdf_path:
+                                old_pdfs_to_cleanup.append((existing, old_pdf))
+                        except Exception:
+                            pass
+                    existing.description = entry.description
+                    existing.fields = entry.fields
+                    existing.pdf_path = storable_path
+                    session.add(existing)
+                    session.flush()
+                    updated_models.append(existing)
+                else:
+                    final_name = self._next_available_name(entry.name, existing_names)
+                    existing_names.add(final_name)
+                    new_tpl = Template(
+                        name=final_name,
+                        description=entry.description,
+                        fields=entry.fields,
+                        pdf_path=storable_path,
+                    )
+                    session.add(new_tpl)
+                    session.flush()
+                    by_name[final_name] = new_tpl
+                    imported_models.append(new_tpl)
+
+            session.commit()
+        except Exception:
+            session.rollback()
+            for path in written_files:
+                try:
+                    if path.exists():
+                        path.unlink()
+                except OSError:
+                    pass
+            raise
+
+        # Clean up replaced PDFs only after commit succeeded
+        for tpl, old_pdf in old_pdfs_to_cleanup:
+            try:
+                if (
+                    old_pdf.exists()
+                    and old_pdf.is_file()
+                    and not self._pdf_still_needed(session, tpl, old_pdf)
+                ):
+                    old_pdf.unlink()
+            except Exception:
+                pass
+
+        for tpl in (*imported_models, *updated_models):
+            session.refresh(tpl)
+
+        return TemplateImportResponse(
+            imported=[
+                TemplateResponse(
+                    id=t.id,
+                    name=t.name,
+                    description=t.description,
+                    pdf_path=t.pdf_path,
+                    fields=t.fields,
+                    field_count=self._calculate_field_count(t.fields, t.pdf_path),
+                )
+                for t in imported_models
+            ],
+            updated=[
+                TemplateResponse(
+                    id=t.id,
+                    name=t.name,
+                    description=t.description,
+                    pdf_path=t.pdf_path,
+                    fields=t.fields,
+                    field_count=self._calculate_field_count(t.fields, t.pdf_path),
+                )
+                for t in updated_models
+            ],
+            skipped=skipped,
+        )

@@ -12,6 +12,9 @@ It is an open-source, agnostic system built to solve administrative overhead for
 - [DATABASE](DATABASE.md): Information on database setup and management.
 - [DOCKER](DOCKER.md): Detailed guide on using Docker and Docker Compose.
 - [MULTI LLM SUPPORT](multi-llm-support/README.md): Use Ollama, OpenAI, Gemini, Anthropic or a custom server side by side.
+- [MULTILINGUAL SUPPORT](multilingual-support.md): Multilingual form-filling architecture and API usage.
+- [ADDING LANGUAGES](ADDING_LANGUAGES.md): End-to-end community workflow for proposing, auditing, and adding languages.
+- [MODEL SUPPORT MATRIX](MODEL_SUPPORT_MATRIX.md): Audited LLM and Whisper compatibility status by language.
 - [CONTRIBUTING](CONTRIBUTING.md): How you can help improve FireForm.
 - [SETUP](1.%20SETUP.md): Local development setup guide.
 - [PROJECT STRUCTURE](2.%20PROJECT_STRUCTURE.md): How the codebase is organized.

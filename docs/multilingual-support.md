@@ -1,20 +1,12 @@
-# Multilingual Support (English, Spanish & Catalan)
+# Multilingual Support (English, Spanish, Catalan, Hindi, Simplified Chinese, French & Brazilian Portuguese)
 
-FireForm supports multiple languages across the user interface and the underlying AI form-filling pipeline (Issue #744; Catalan added in #782). This document details model capabilities, prompt localization architecture, and developer guidelines.
+FireForm currently ships English (`en`), Spanish (`es`, `#744`), and Catalan (`ca`, `#782`) across both the released frontend UI (`fireform-frontend` `origin/main`) and the merged backend pipeline (`fireform-backend` `origin/development`). On this backend feature stack (not yet merged into `origin/development`), Hindi (`hi`, `#827`), Simplified Chinese (`zh-Hans`, `#825`), French (`fr`, `#824`), and Brazilian Portuguese (`pt-BR`, `#822`) are implemented in the backend API and form-filling pipeline under strict schema and local-model compatibility gates; their companion UI translations are implemented in pending `fireform-frontend` PRs (`#117`, `#118`, `#120`, `#121`) and are **not yet merged or shipped on `fireform-frontend` `origin/main`**. This document covers runtime architecture and API usage; see [Community Workflow for Adding Languages](ADDING_LANGUAGES.md) and [Model Support Matrix](MODEL_SUPPORT_MATRIX.md) for contributor onboarding, audit requirements, and empirical model support status.
 
 ---
 
-## 1. Local Ollama Model Audit
+## 1. Model Compatibility Overview
 
-As part of the multilingual workflow evaluation, the local Ollama models configured in FireForm (`OLLAMA_INSTALLABLE_MODELS`) were audited for multilingual instruction-following and JSON extraction capabilities:
-
-| Model Family | Target Languages Tested | Architecture & Pre-training | Native Support Verdict |
-| :--- | :--- | :--- | :--- |
-| **Qwen 2.5** (`1.5b`, `3b`, `7b`) | English (`en`), Spanish (`es`) | Pretrained on 18T tokens across 29+ languages including English and Spanish. Specialized in structured JSON generation and strict schema constraints. | **Natively Supported** — Follows Spanish system prompts and outputs valid schema JSON without language bleeding. |
-| **Llama 3.2** (`3b`) | English (`en`), Spanish (`es`) | Pretrained and instruction-tuned by Meta on 8 core languages (English, German, French, Italian, Portuguese, Hindi, Spanish, Thai). | **Natively Supported** — Accurately handles Spanish incident narratives and maps extracted values into JSON fields. |
-
-### Conclusion
-Both available local model families (`qwen2.5` and `llama3.2`) natively support bilingual English/Spanish extraction. No secondary translation proxy or fine-tuning is required.
+Runtime compatibility gates (`app/services/llm/language_support.py`, `app/services/whisper.py`) reflect sub-issue `#826` (`docs/MULTILINGUAL_LOCAL_MODEL_SUPPORT_AUDIT.md` in open PR #833): local models are default-denied (`requires_verified_local=True`) for `hi`, `zh-Hans`, `fr`, and `pt-BR` unless opted in via `LLM_LANGUAGE_MODELS` (or legacy `LLM_HINDI_MODELS`), and `tiny`/`.en`/`distil` Whisper models are rejected (`422 UNSUPPORTED_LANGUAGE_MODEL`) unless overridden via `WHISPER_LANGUAGE_MODELS` (or `WHISPER_HINDI_MODELS`). See [Model Support Matrix](MODEL_SUPPORT_MATRIX.md) for per-model accuracy numbers, `Untested`/`Limited`/`Unsupported` distinctions, and PDF WinAnsi font caveats.
 
 ---
 
@@ -33,7 +25,7 @@ Multilingual operation spans two integrated dimensions:
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                    FireForm Backend (FastAPI)               │
-│  - FormFill / AsyncFormFill schema accepts `language`       │
+│  - FormFill / AsyncFormFill schema accepts `language` (`hi` / `zh-Hans` / `fr` / `pt-BR` on backend) │
 │  - Selects localized prompt (prompts/prompt_<lang>.txt)     │
 │  - Adapts User Profile context to target language           │
 │  - Serializes Weather & Region context in target language   │
@@ -49,14 +41,16 @@ Multilingual operation spans two integrated dimensions:
 ```
 
 ### 2.1 Prompt Engineering Strategy
-- **Schema Key Preservation**: Form field names and schema keys are invariant. Even when filling forms in Spanish, the JSON keys match the PDF widget field names exactly.
-- **Value Extraction**: Narrative summaries, incident descriptions, and textual values are extracted in the target language (`en`, `es` or `ca`).
+- **Schema Key Preservation**: Form field names and schema keys are invariant. Even when filling forms in Spanish or Hindi, the JSON keys match the PDF widget field names exactly.
+- **Value Extraction**: Narrative summaries, incident descriptions, and textual values are extracted in the target language (`en`, `es`, `ca`, `hi`, `zh-Hans`, `fr`, or `pt-BR`). Hindi, Simplified Chinese, French, and Brazilian Portuguese prompts instruct keeping source-language facts without translating to English while preserving English technical terms/IDs and enforce `MM/DD/YYYY` / `HH:MM` date-time formatting.
+- **Strict Non-English Validation & Font Caveat**: Hindi, Simplified Chinese, French, and Brazilian Portuguese fills require all schema keys, valid enums/types, and reject extra keys (`validate_json_schema(..., require_required=True, forbid_extra=True)`). Standard PDF forms using `/Helv` Type1 WinAnsi fonts emit `pypdf` encoding warnings while still storing UTF Devanagari or Chinese strings in `/V`.
 - **Boolean / Checkbox Consistency**: Checkbox rules remain strictly mapped (`Yes` / `Off`) to maintain compatibility with `pypdf` widget appearance states.
 
 ### 2.2 Context Adaptation
-- **User Profile Context**: When `include_profile_context` is set, the profile is added as the form's preparer (see `docs/PROFILE_CONTEXT.md`). The extra prompt rule and the `<form_preparer>` labels are localized per language in `_PREPARER_TEXT` (`filler.py`): `Name` / `Position/Title`, `Nombre` / `Cargo/Título`, `Nom` / `Càrrec/Títol`.
+- **User Profile Context**: When `include_profile_context` is set, the profile is added as the form's preparer (see `docs/PROFILE_CONTEXT.md`). The extra prompt rule and the `<form_preparer>` labels are localized per language in `_PREPARER_TEXT` (`filler.py`): `Name` / `Position/Title`, `Nombre` / `Cargo/Título`, `Nom` / `Càrrec/Títol`, `नाम` / `पद/शीर्षक`, `姓名` / `职务/头衔`, `Nom` / `Poste/Titre`, `Nome` / `Cargo/Título`.
 - **Weather Intelligence**: Hourly weather metrics (temperature, relative humidity, precipitation, wind speed) format with localized units and Spanish/English metric names.
 - **Geocoding / ZIP Code**: Nominatim address lookup parses queries in either language, extracting postal codes and place names.
+- **Voice Language Routing & Analytics**: Explicit `language` (`en`, `es`, `ca`, `hi`, `zh-Hans`, `fr`, `pt-BR`, or `auto`/omitted for auto-detection) propagates across `POST /forms/transcribe`, `POST /input/voice`, Celery `transcribe_audio`, and `WS /ws/transcribe` (converting `zh-Hans` → `zh` and `pt-BR` → `pt` only at Whisper engines; passing `fr` natively). Analytics (`app/services/form.py`) preserves Devanagari combining marks (`_DEVANAGARI_MARKS`), segments unspaced Han runs on stop-particles to retain meaningful 2-character Chinese terms (e.g. `火灾`, `消防`, `现场`), and filters French/Portuguese stopwords while keeping shared English words like `car` and `do` in `_ALSO_ENGLISH`.
 
 ---
 
@@ -80,6 +74,55 @@ Catalan:
 }
 ```
 
+Hindi (requires configured provider or `LLM_HINDI_MODELS` / `LLM_LANGUAGE_MODELS` opt-in for validated local weights):
+```json
+{
+  "template_id": 1,
+  "input_text": "इंजन 4 मुख्य मार्ग पर संरचना आग की घटना पर पहुंचा।",
+  "provider": "gemini",
+  "model": "gemini-2.5-flash",
+  "language": "hi"
+}
+```
+
+Simplified Chinese (rejects `qwen2.5:1.5b`; requires configured hosted provider or `LLM_LANGUAGE_MODELS="zh-Hans=<model>"` opt-in for local models):
+```json
+{
+  "template_id": 1,
+  "input_text": "4号消防车抵达主街建筑火灾现场。",
+  "provider": "gemini",
+  "model": "gemini-2.5-flash",
+  "language": "zh-Hans"
+}
+```
+
+French (requires configured hosted provider or `LLM_LANGUAGE_MODELS="fr=<model>"` opt-in after validating local model accuracy):
+```json
+{
+  "template_id": 1,
+  "input_text": "Le fourgon 4 est intervenu pour un incendie rue Principale.",
+  "provider": "gemini",
+  "model": "gemini-2.5-flash",
+  "language": "fr"
+}
+```
+
+Brazilian Portuguese (requires configured hosted provider or `LLM_LANGUAGE_MODELS="pt-BR=<model>"` opt-in after validating local model accuracy; bare `pt` and `pt-PT` are rejected):
+```json
+{
+  "template_id": 1,
+  "input_text": "A viatura 4 atendeu um incêndio na Rua Principal.",
+  "provider": "gemini",
+  "model": "gemini-2.5-flash",
+  "language": "pt-BR"
+}
+```
+
+### Hindi, Simplified Chinese, French & Brazilian Portuguese Voice Transcription
+- `POST /api/v1/forms/transcribe?language=hi` / `?language=zh-Hans` / `?language=fr` / `?language=pt-BR` (multipart `audio`)
+- `POST /api/v1/input/voice` (multipart `audio_file` + form field `language=hi`, `zh-Hans`, `fr`, or `pt-BR`)
+- `WS /ws/transcribe?language=hi&translate=false` / `?language=zh-Hans&translate=false` / `?language=fr&translate=false` / `?language=pt-BR&translate=false` (omitting `language` or using `language=auto` keeps automatic detection; `zh-Hans` → `zh` and `pt-BR` → `pt` at the Whisper engine boundary, while `fr` passes natively)
+
 ### Asynchronous Form Fill (`POST /api/v1/forms/jobs`)
 ```json
 {
@@ -93,12 +136,6 @@ Catalan:
 
 ## 4. Adding New Languages
 
-To introduce a new language (e.g., French `fr`):
-1. Add the language code to `SupportedLanguage` in `app/api/schemas/enums.py`.
-2. Add a localized prompt file under `app/services/form_filler/prompts/prompt_<lang>.txt`. Keep the same 12 numbered rules: the profile rule is appended as rule 13.
-3. Add the language to `_PREPARER_TEXT` in `app/services/form_filler/filler.py` (rule 13 plus the `name` / `position` labels).
-4. Add its common words to `_STOPWORDS` in `app/services/form.py`, so they don't show up in Common Terms.
-5. Update `contracts/schemas/enums.yaml` and the `language` descriptions in `contracts/schemas/form-record.yaml`.
-6. Frontend: add `locales/<lang>.ts`, the language code to `SUPPORTED_LANGUAGES`, and its entries in the language label and date-locale maps.
+For the complete contributor workflow, translation parity rules, reproducible LLM/Whisper capability audit procedures, PR evidence template, maintainer checklist, and current closed-list registry limitations, see [Community Workflow for Adding Languages](ADDING_LANGUAGES.md).
 
-`tests/test_form_filler.py::test_every_supported_language_has_a_prompt_and_preparer_text` fails if step 2 or 3 is missing, and `tests/test_form_service.py::test_every_supported_language_has_stopwords` if step 4 is.
+Empirical model support verdicts and compatibility environment variable references live in [Model Support Matrix](MODEL_SUPPORT_MATRIX.md).

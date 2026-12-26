@@ -33,3 +33,7 @@ Open an issue with:
 ## 🛠️ Local Development Setup
 
 For the full first-time setup, see the [Setup Guide](1.%20SETUP.md).
+
+## 🌍 Contributing a Language
+
+To propose a new language, run local LLM and Whisper capability checks, or update compatibility status, follow the [Community Workflow for Adding Languages](ADDING_LANGUAGES.md) and check the [Model Support Matrix](MODEL_SUPPORT_MATRIX.md).

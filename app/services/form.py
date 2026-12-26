@@ -23,6 +23,7 @@ from app.models.models import Profile
 from app.services import llm
 from app.services.form_filler import filler
 from app.services.input import InputService
+from app.services.llm.language_support import normalize_supported_language, requires_language_check
 from app.services.pdf_signer import sign_pdf_if_configured
 
 logger = logging.getLogger(__name__)
@@ -59,22 +60,96 @@ _STOPWORDS = {
         "estan", "estat", "estava", "estaven", "ha", "han", "hem", "haver", "havia",
         "havien", "va", "van", "vam", "vaig",
     },
+    "hi": {
+        "और", "के", "की", "को", "का", "से", "में", "पर", "है", "हैं", "था", "थे", "थी",
+        "थीं", "यह", "वह", "इस", "उस", "इन", "उन", "एक", "लिए", "द्वारा", "साथ", "गया",
+        "गई", "गए", "किया", "होगा", "करने", "कहा", "बताया", "सभी", "कुछ", "कोई", "नहीं",
+        "लेकिन", "तथा", "एवं", "जब", "तब", "जहाँ", "यहाँ", "वहाँ", "कहाँ", "क्यों", "कैसे",
+        "अपना", "अपने", "अपनी", "हुआ", "हुई", "हुए", "रहा", "रही", "रहे", "सकता", "सकती",
+        "सकते", "पास", "बाद", "पहले", "बिना", "भी", "ही", "तो", "जो", "जिसे", "जिसने",
+        "होता", "होती", "होते",
+    },
+    "zh-Hans": {
+        "的", "了", "在", "是", "和", "与", "及", "或", "等", "于", "已", "被", "将", "把",
+        "从", "并", "而", "但", "为", "也", "都", "仍", "该", "此", "这", "那",
+        "我们", "他们", "它们", "这个", "那个", "这些", "那些", "进行", "发生", "出现",
+        "以及", "因为", "所以", "但是", "如果", "已经", "正在", "没有", "可以", "需要",
+        "报告", "表示", "目前", "随后", "因此", "其中", "同时", "通过",
+    },
+    "fr": {
+        "le", "la", "les", "un", "une", "des", "du", "de", "au", "aux", "en", "à",
+        "dans", "par", "pour", "avec", "sans", "sur", "sous", "entre", "vers", "chez",
+        "et", "ou", "où", "mais", "donc", "ni", "car", "si", "que", "qui", "quoi",
+        "dont", "ce", "cet", "cette", "ces", "se", "sa", "son", "ses", "leur", "leurs",
+        "mon", "ma", "mes", "nos", "vos", "il", "elle", "ils", "elles", "on", "nous",
+        "vous", "est", "sont", "était", "étaient", "été", "être", "ont", "avait",
+        "avaient", "avoir", "fait", "plus", "très", "tout", "tous", "toute", "toutes",
+        "autre", "autres", "comme", "après", "avant", "pendant", "depuis", "jusqu",
+        "déjà", "aussi", "bien", "ne", "pas", "non", "oui", "aujourd", "hui",
+        "aujourd'hui",
+    },
+    "pt-BR": {
+        "o", "a", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos",
+        "das", "no", "na", "nos", "nas", "ao", "aos", "à", "às", "em", "por", "pelo",
+        "pela", "pelos", "pelas", "para", "com", "sem", "sob", "sobre", "entre", "até",
+        "após", "antes", "durante", "desde", "e", "ou", "mas", "porém", "contudo",
+        "todavia", "entretanto", "porque", "pois", "como", "quando", "onde", "que",
+        "quem", "qual", "quais", "cujo", "cuja", "cujos", "cujas", "se", "este",
+        "esta", "estes", "estas", "isto", "esse", "essa", "esses", "essas", "isso",
+        "aquele", "aquela", "aqueles", "aquelas", "aquilo", "ele", "ela", "eles",
+        "elas", "nós", "você", "vocês", "seu", "sua", "seus", "suas", "meu", "minha",
+        "meus", "minhas", "nosso", "nossa", "nossos", "nossas", "é", "são", "ser",
+        "era", "eram", "foi", "foram", "está", "estão", "estava", "estavam", "estar",
+        "tem", "têm", "tinha", "tinham", "ter", "teve", "tiveram", "há", "havia",
+        "houve", "já", "não", "sim", "muito", "muita", "muitos", "muitas", "mais",
+        "menos", "também", "ainda", "então", "aqui", "ali", "lá", "tudo", "todo",
+        "toda", "todos", "todas", "outro", "outra", "outros", "outras", "mesmo",
+        "mesma", "mesmos", "mesmas", "pode", "podem",
+    },
 }
 
-# Spanish or Catalan stop words that are real words in an English report (a van, ALS, hay).
+# Spanish, Catalan, French, or Portuguese stop words that are real words in an English report (a van, ALS, car, do, hay).
 # They don't count when guessing the language, so short English notes keep them.
-_ALSO_ENGLISH = {"als", "hay", "per", "son", "van"}
+_ALSO_ENGLISH = {"als", "car", "do", "hay", "per", "son", "van"}
 
-# Letters of any language. Catalan also has "·" inside words, like in "col·lisió".
-_WORD = re.compile(r"\b[^\W\d_]+(?:·[^\W\d_]+)*\b")
+# Devanagari combining marks (vowel signs, nukta, anusvara, visarga, virama) so
+# Python's re engine keeps whole Hindi words intact instead of splitting at matras.
+_DEVANAGARI_MARKS = "\u0900-\u0903\u093a-\u094f\u0951-\u0957\u0962-\u0963"
+_HAN_RANGE = "\u4e00-\u9fff"
+
+# Letters of any non-Han script plus optional Devanagari combining marks. Catalan also
+# has "·" inside words, like in "col·lisió".
+_WORD_UNIT = rf"(?:[^\W\d_{_HAN_RANGE}][{_DEVANAGARI_MARKS}]*)+"
+_WORD = re.compile(
+    rf"(?<![^\W{_HAN_RANGE}])(?<![{_DEVANAGARI_MARKS}])"
+    rf"{_WORD_UNIT}(?:·{_WORD_UNIT})*"
+    rf"(?![^\W{_HAN_RANGE}])(?![{_DEVANAGARI_MARKS}])"
+)
+_HAN_RUN = re.compile(rf"[{_HAN_RANGE}]+")
+# Unambiguous Mandarin stop particles and connectors to segment unspaced Han runs
+# without adding heavy NLP dependencies or altering Latin/Devanagari tokenization.
+_ZH_SPLIT_TERMS = sorted(
+    _STOPWORDS["zh-Hans"] - {"等", "这", "那", "此", "该", "为", "从", "于"},
+    key=len,
+    reverse=True,
+)
+_ZH_STOP_SPLIT = re.compile("|".join(re.escape(term) for term in _ZH_SPLIT_TERMS))
 
 
 def _get_terms(narrative: str) -> list[str]:
-    """Words of a narrative that can be common terms: 3 to 15 letters, no stop words."""
-    words = _WORD.findall(narrative.lower())
+    """Words of a narrative that can be common terms (2-15 chars for Hanzi, 3-15 otherwise)."""
+    lowered = narrative.lower()
+    words = _WORD.findall(lowered)
     # The language isn't stored, so use the list that matches the most words (English on a tie)
     stopwords = max(_STOPWORDS.values(), key=lambda s: len((s - _ALSO_ENGLISH).intersection(words)))
-    return [w for w in words if 3 <= len(w) <= 15 and w not in stopwords]
+    terms = [w for w in words if 3 <= len(w) <= 15 and w not in stopwords]
+
+    zh_stops = _STOPWORDS["zh-Hans"]
+    for run in _HAN_RUN.findall(lowered):
+        for chunk in _ZH_STOP_SPLIT.split(run):
+            if 2 <= len(chunk) <= 15 and chunk not in zh_stops:
+                terms.append(chunk)
+    return terms
 
 
 class FormService:
@@ -93,8 +168,9 @@ class FormService:
         include_profile_context: bool = False,
     ) -> FormSubmission:
         # Before anything is stored, so a bad pick leaves no stray input behind
+        lang = normalize_supported_language(language)
         registry = llm.effective_registry(session)
-        choice = registry.resolve(provider, model)
+        choice = registry.resolve(provider, model, language=lang.value)
         if input_id is not None and not input_text:
             transcript = self.input_service.resolve_transcript(session, input_id)
         elif input_text:
@@ -124,7 +200,7 @@ class FormService:
             choice.model,
             choice.provider,
             registry=registry,
-            language=language,
+            language=lang.value,
             profile=profile,
         )
 
@@ -140,7 +216,11 @@ class FormService:
         language: str = "en",
         profile: Profile | None = None,
     ) -> FormSubmission:
+        lang = normalize_supported_language(language)
         registry = registry or llm.effective_registry(session)
+        if requires_language_check(lang):
+            choice = registry.resolve(provider, model, verify=False, language=lang.value)
+            model, provider = choice.model, choice.provider
         resolved_pdf = paths._resolve_project_file(template.pdf_path)
         if not resolved_pdf.is_file():
             # The template row is there but its PDF was moved or deleted on disk
@@ -172,7 +252,7 @@ class FormService:
             model=model,
             description=template.description,
             registry=registry,
-            language=language,
+            language=lang.value,
             profile=profile,
         )
         signing_warning: str | None = None

@@ -126,5 +126,9 @@ SupportedLanguage:
     - en
     - es
     - ca
+    - hi
+    - zh-Hans
+    - fr
+    - pt-BR
   default: en
   description: Target language for prompt generation and form filling

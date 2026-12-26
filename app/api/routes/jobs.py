@@ -52,8 +52,10 @@ def submit_async_form_fill(form: AsyncFormFill, db: Session = Depends(get_db)):
             raise AppError(f"Template {tid} not found", status_code=404)
 
     transcript = InputService().resolve_transcript(db, form.input_id)
-    # Checked here so a bad pick fails the request, not every queued job
-    choice = llm.effective_registry(db).resolve(form.provider, form.model)
+    lang_val = form.language.value if hasattr(form.language, "value") else str(form.language)
+    # Checked here so a bad pick or incompatible language/model fails the request,
+    # not every queued job.
+    choice = llm.effective_registry(db).resolve(form.provider, form.model, language=lang_val)
 
     # Read once, so every job in the batch fills with the same profile
     profile = get_current_profile(db) if form.include_profile_context else None
@@ -79,7 +81,6 @@ def submit_async_form_fill(form: AsyncFormFill, db: Session = Depends(get_db)):
         job.celery_task_id = job.job_id
         job = create_job(db, job)
         try:
-            lang_val = form.language.value if hasattr(form.language, "value") else str(form.language)
             fill_form_task.apply_async(
                 (
                     tid,

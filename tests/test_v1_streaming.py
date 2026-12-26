@@ -147,3 +147,58 @@ def test_speech_after_a_pause(client, monkeypatch, stream, whisper_fails, expect
     sent = post.call_args.kwargs
     assert b"".join(chunks) in sent["files"]["file"][1]
     assert sent["data"]["vad_filter"] == "true"
+
+
+@pytest.mark.parametrize(
+    "query_lang, error_code",
+    [("hi", "UNSUPPORTED_LANGUAGE_MODEL"), ("xx", "UNSUPPORTED_LANGUAGE")],
+)
+def test_ws_transcribe_rejects_invalid_or_unsuitable_language(client, monkeypatch, query_lang, error_code):
+    monkeypatch.setattr("app.api.routes.streaming.FIREFORM_STREAMING_ENABLED", True)
+    monkeypatch.setattr("app.api.routes.streaming.WHISPER_ENABLED", True)
+    monkeypatch.setattr("app.api.routes.streaming.check_whisper_available", lambda: True)
+    monkeypatch.setattr("app.services.whisper.WHISPER_MODEL", "Systran/faster-whisper-tiny")
+    monkeypatch.setattr("app.core.config.WHISPER_HINDI_MODELS", "")
+
+    with client.websocket_connect(f"/api/v1/ws/transcribe?language={query_lang}&translate=false") as ws:
+        data = ws.receive_json()
+        assert (data["type"], data["error_code"]) == ("error", error_code)
+
+
+@pytest.mark.parametrize(
+    "query_lang, text, expected_rest_lang",
+    [
+        ("hi", "मुख्य मार्ग पर आग लगी है।", "hi"),
+        ("auto", "Fire on Oak St.", None),
+    ],
+)
+def test_ws_transcribe_language_routing(client, monkeypatch, query_lang, text, expected_rest_lang):
+    monkeypatch.setattr("app.api.routes.streaming.FIREFORM_STREAMING_ENABLED", True)
+    monkeypatch.setattr("app.api.routes.streaming.WHISPER_ENABLED", True)
+    monkeypatch.setattr("app.api.routes.streaming.check_whisper_available", lambda: True)
+    monkeypatch.setattr("app.services.whisper.WHISPER_MODEL", "Systran/faster-whisper-small")
+    monkeypatch.setattr("app.services.whisper._whisper_api_mode", "v1")
+
+    async def upstream_gen(self):
+        yield json.dumps({"text": text})
+
+    mock_upstream = AsyncMock()
+    mock_upstream.__aiter__ = upstream_gen
+    post = MagicMock()
+    post.return_value.json.return_value = {"text": text}
+    monkeypatch.setattr("app.services.whisper.requests.post", post)
+
+    with patch("websockets.connect", AsyncMock(return_value=mock_upstream)) as connect:
+        with client.websocket_connect(f"/api/v1/ws/transcribe?language={query_lang}&translate=false") as ws:
+            ws.send_bytes(b"\x01\x00" * 160)
+            assert ws.receive_json()["transcript"] == text
+            ws.send_text(json.dumps({"action": "stop"}))
+            final = ws.receive_json()
+
+    assert (final["type"], final["transcript"]) == ("final", text)
+    if expected_rest_lang:
+        assert f"language={expected_rest_lang}" in connect.call_args.args[0]
+        assert post.call_args.kwargs["data"]["language"] == expected_rest_lang
+    else:
+        assert "language=" not in connect.call_args.args[0]
+        assert "language" not in post.call_args.kwargs["data"]

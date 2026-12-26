@@ -924,6 +924,45 @@ class TestLLMEndpoints:
         assert resp.status_code == 422
         assert resp.json()["error_code"] == "LLM_NOT_AVAILABLE"
 
+    def test_list_models_filtered_by_hindi_and_downloadable(self, client, ollama_offers, monkeypatch):
+        ollama_offers("qwen2.5:1.5b", "qwen2.5:3b")
+        resp = client.get(f"{API_PREFIX}/system/llm/models?language=hi")
+        assert resp.status_code == 200
+        ollama = resp.json()["providers"][0]
+        assert "downloadable" not in ollama
+        by_name = {m["name"]: m for m in ollama["models"]}
+        assert by_name["qwen2.5:1.5b"]["language_compatible"] is False
+        assert "audit #826" in by_name["qwen2.5:1.5b"]["language_note"]
+        assert by_name["qwen2.5:3b"]["language_compatible"] is False
+
+        monkeypatch.setattr("app.core.config.LLM_HINDI_MODELS", "qwen2.5:7b")
+        ollama_offers("qwen2.5:1.5b")
+        resp = client.get(f"{API_PREFIX}/system/llm/models?language=hi")
+        assert resp.json()["providers"][0]["downloadable"] == [{"name": "qwen2.5:7b", "installed": False}]
+        assert client.get(f"{API_PREFIX}/system/llm/models?language=fr").status_code == 422
+
+    def test_test_model_hindi_compatibility(self, client, test_llm, test_registry, monkeypatch):
+        called = []
+        monkeypatch.setattr(test_llm, "_generate", lambda *a: called.append(a))
+        resp = client.post(f"{API_PREFIX}/system/llm/test", json={"model": "qwen2.5:1.5b", "language": "hi"})
+        assert resp.status_code == 200
+        assert (resp.json()["ok"], resp.json()["error_code"], called) == (False, "UNSUPPORTED_LANGUAGE_MODEL", [])
+
+        settings = LLMSettings(
+            providers={
+                OLLAMA: test_registry.settings.providers[OLLAMA],
+                GEMINI: _provider(GEMINI, "gemini-2.5-flash", "gemini-2.5-flash"),
+            },
+            default_provider=OLLAMA,
+        )
+        registry = LLMRegistry(settings, {OLLAMA: test_registry.client(OLLAMA), GEMINI: FakeLLM(GEMINI, ["gemini-2.5-flash"])})
+        monkeypatch.setattr("app.api.routes.llm.llm.effective_registry", lambda _db: registry)
+        resp = client.post(
+            f"{API_PREFIX}/system/llm/test",
+            json={"provider": "gemini", "model": "gemini-2.5-flash", "language": "hi"},
+        )
+        assert resp.status_code == 200 and resp.json()["ok"] is True
+
     def test_fill_refuses_model_the_provider_lacks(self, client, db, ollama_offers):
         """Refused before anything is stored, including the input for input_text."""
         ollama_offers("qwen2.5:1.5b")

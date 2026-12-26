@@ -40,6 +40,7 @@ class InputService:
         station_id: str | None,
         responder_badge: str | None,
         incident_date_hint: date | None,
+        language: str | None = None,
     ) -> tuple[Input, Job]:
         record = self.build_voice_input(
             original_filename=filename,
@@ -58,7 +59,8 @@ class InputService:
         try:
             job = Job(celery_task_id="", job_type=JobType.transcription, status=JobStatus.queued)
             job = create_job(session, job)
-            result = transcribe_audio_task.delay(str(record.input_id), str(audio_path), job.job_id)
+            lang_kw = {"language": language} if language else {}
+            result = transcribe_audio_task.delay(str(record.input_id), str(audio_path), job.job_id, **lang_kw)
             job.celery_task_id = result.id
             job = update_job(session, job)
         except Exception:

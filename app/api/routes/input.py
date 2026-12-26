@@ -21,7 +21,11 @@ from app.core.errors.base import AppError
 from app.db.repositories import create_input
 from app.db.repositories import get_input as repo_get_input
 from app.services.input import InputService
-from app.services.whisper import check_whisper_available
+from app.services.whisper import (
+    check_whisper_available,
+    ensure_whisper_for_language,
+    normalize_transcription_language,
+)
 
 router = APIRouter(prefix="/input", tags=["input"])
 
@@ -34,8 +38,11 @@ def submit_voice_input(
     station_id: str | None = Form(default=None),
     responder_badge: str | None = Form(default=None),
     incident_date_hint: date | None = Form(default=None),
+    language: str | None = Form(default=None),
     db: Session = Depends(get_db),
 ):
+    norm_lang = normalize_transcription_language(language)
+
     # 415 — format check (HTTP concern, before any I/O)
     filename = audio_file.filename or ""
     ext = check_audio_format(filename)
@@ -57,13 +64,10 @@ def submit_voice_input(
             detail={"max_size_bytes": _MAX_AUDIO_BYTES, "received_size_bytes": len(content)},
         )
 
-    # 503 — Whisper availability (HTTP concern)
-    if not check_whisper_available():
-        raise AppError(
-            "Whisper transcription service is not available",
-            status_code=503,
-            error_code="STT_UNAVAILABLE",
-        )
+    norm_lang = ensure_whisper_for_language(
+        norm_lang,
+        available_fn=check_whisper_available,
+    )
 
     svc = InputService()
     record, job = svc.process_voice_upload(
@@ -74,6 +78,7 @@ def submit_voice_input(
         station_id=station_id,
         responder_badge=responder_badge,
         incident_date_hint=incident_date_hint,
+        language=norm_lang,
     )
 
     return VoiceInputResponse(

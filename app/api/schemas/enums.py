@@ -135,3 +135,4 @@ class SupportedLanguage(str, Enum):
     en = "en"
     es = "es"
     ca = "ca"
+    hi = "hi"

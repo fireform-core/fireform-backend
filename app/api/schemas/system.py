@@ -2,7 +2,7 @@ import re
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
-from app.api.schemas.enums import HealthState, LLMProvider
+from app.api.schemas.enums import HealthState, LLMProvider, SupportedLanguage
 
 _MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-/:]*$")
 
@@ -29,6 +29,8 @@ class ModelInfo(BaseModel):
     loaded: bool | None = None
     installed: bool | None = None
     manual: bool | None = None
+    language_compatible: bool | None = None
+    language_note: str | None = None
 
 
 class DownloadableModel(BaseModel):
@@ -121,6 +123,7 @@ class LLMModelDeleteResult(BaseModel):
 class LLMTestRequest(BaseModel):
     provider: LLMProvider | None = None
     model: str | None = None
+    language: SupportedLanguage | None = None
 
 
 class LLMTestResult(BaseModel):

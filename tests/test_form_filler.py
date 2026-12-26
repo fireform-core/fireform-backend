@@ -10,11 +10,14 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from pypdf import PdfReader
 
+from app.core.errors.base import AppError
 from app.models import Profile
 from app.services.form_filler import filler, geometry, template
 from app.services.llm import ModelInfo
+from app.services.llm.errors import LLMResponseError
 
 ICS_205A = str(Path(__file__).resolve().parents[1] / "benchmark/data/pdfs/ics_205a.pdf")
 TABLE = "resource_summary_0_table"
@@ -191,10 +194,13 @@ def test_get_base_prompt_languages():
     en_prompt = filler.get_base_prompt("en")
     es_prompt = filler.get_base_prompt("es")
     ca_prompt = filler.get_base_prompt("ca")
+    hi_prompt = filler.get_base_prompt("hi")
     assert "FEMA ICS" in en_prompt
     assert "motor de llenado" in es_prompt
     assert "motor d'emplenament" in ca_prompt
+    assert "देवनागरी" in hi_prompt and "अंग्रेज़ी में अनुवाद न करें" in hi_prompt
     assert filler.PROMPT_CA == ca_prompt
+    assert filler.PROMPT_HI == hi_prompt
     # Default fallback to en
     assert filler.get_base_prompt("unsupported") == en_prompt
 
@@ -223,6 +229,18 @@ def test_build_prompt_multilingual():
     assert "13. El bloc <form_preparer>" in prompt_ca
     assert prompt_ca.startswith(filler.PROMPT_CA.split("<rules>")[0])
 
+    hi_profile = Profile(name="राजेश शर्मा", profession="Firefighter", role="संचार इकाई प्रमुख")
+    prompt_hi = filler.build_prompt(
+        "यमुना डिपो आग (US-EPA-R4-2026-0707) VHF Ch 1",
+        schema,
+        "आपातकालीन योजना",
+        hi_profile,
+        language="hi",
+    )
+    assert "<form_preparer>\nनाम: राजेश शर्मा\nपद/शीर्षक: संचार इकाई प्रमुख\n</form_preparer>\n\n<incident_narrative>" in prompt_hi
+    assert "13. <form_preparer> ब्लॉक" in prompt_hi
+    assert prompt_hi.startswith(filler.PROMPT_HI.split("<rules>")[0])
+
 
 def test_build_prompt_without_profile_is_unchanged():
     schema = {"properties": {"Incident_Name": {"type": "string"}}}
@@ -234,7 +252,7 @@ def test_build_prompt_without_profile_is_unchanged():
 
 def test_preparer_rule_follows_the_last_base_rule():
     # The preparer rule is numbered 13; a new base rule must renumber it
-    for language in ("en", "es", "ca"):
+    for language in ("en", "es", "ca", "hi"):
         rules = filler.get_base_prompt(language).split("<rules>")[1].split("</rules>")[0]
         last = [line for line in rules.splitlines() if line.strip()][-1]
         assert last.startswith("12. "), language
@@ -275,4 +293,88 @@ def test_every_supported_language_has_a_prompt_and_preparer_text():
         assert os.path.isfile(prompt_file), language.value
         assert language.value in filler._PREPARER_TEXT, language.value
         assert set(filler._PREPARER_TEXT[language.value]) == set(filler._PREPARER_TEXT["en"]), language.value
+
+
+def test_build_prompt_and_fill_reject_unsupported_language_without_english_fallback(tmp_path):
+    with pytest.raises(AppError) as prompt_exc:
+        filler.build_prompt("Texte en français.", {"properties": {"Name": {"type": "string"}}}, language="fr")
+    assert prompt_exc.value.status_code == 422
+    assert prompt_exc.value.error_code == "UNSUPPORTED_LANGUAGE"
+
+    pdf_path = _radio_form(tmp_path / "radio.pdf")
+    with patch.object(filler, "call_model") as call, pytest.raises(AppError) as fill_exc:
+        filler.fill(pdf_path, "Texte en français.", str(tmp_path / "out.pdf"), language="fr")
+    assert fill_exc.value.status_code == 422
+    assert fill_exc.value.error_code == "UNSUPPORTED_LANGUAGE"
+    call.assert_not_called()
+
+
+def test_fill_hindi_devanagari_and_mixed_english_terms_writes_pdf(tmp_path):
+    schema, _, _ = template.create_template(ICS_205A)
+    answer = {k: ([] if v.get("type") == "array" else "") for k, v in schema["properties"].items()}
+    answer.update({
+        "1 Incident Name_9": "विस्परिंग पाइंस रेल हादसा (US-EPA-R4-2026-0707)",
+        "Date From": "07/07/2026",
+        "Date To": "07/08/2026",
+        "Time From": "18:00",
+        "Time To": "06:00",
+        "4 Prepared by Name": "आर. ली",
+        "PositionTitle_8": "संचार इकाई प्रमुख (COML)",
+        "IAP Page_5": "6",
+        "DateTime_9": "07/07/2026 16:30",
+        TABLE: [
+            {
+                "Incident_Assigned_Position": "घटना कमांडर (County Fire)",
+                "Name_Alphabetized": "चीफ जे. थॉमस",
+                "Method_s_of_Contact_phone_pager_cell_etc": "मोबाइल: 555-0101 / रेडियो VHF Ch 1 / वाहन: FIRE-CMD-1",
+            },
+            {
+                "Incident_Assigned_Position": "हैज़मैट शाखा निदेशक (Hazmat)",
+                "Name_Alphabetized": "लेफ्टिनेंट टी. किनकैड",
+                "Method_s_of_Contact_phone_pager_cell_etc": "पता: 42 इंडस्ट्रियल रोड, सेक्टर 5 / वाहन: HZM-01 / 555-0144",
+            },
+        ],
+    })
+    out_path = tmp_path / "hindi_ics205a.pdf"
+    narrative = (
+        "विस्परिंग पाइंस रेल हादसा (US-EPA-R4-2026-0707) 07/07/2026 18:00 से 07/08/2026 06:00। "
+        "County Fire कमांडर चीफ जे. थॉमस (555-0101, FIRE-CMD-1, VHF Ch 1) और Hazmat निदेशक "
+        "लेफ्टिनेंट टी. किनकैड (42 इंडस्ट्रियल रोड, सेक्टर 5, HZM-01) तैनात हैं।"
+    )
+
+    with patch.object(filler, "call_model", return_value=json.dumps(answer, ensure_ascii=False)) as call:
+        result = filler.fill(
+            ICS_205A, narrative, str(out_path), model="qwen2.5:7b", description="संचार सूची", language="hi"
+        )
+
+    assert call.call_args.kwargs["language"] == "hi"
+    assert result["values"]["Incident Assigned PositionRow1"] == "घटना कमांडर (County Fire)"
+    fields = PdfReader(str(out_path)).get_fields()
+    assert fields["1 Incident Name_9"]["/V"] == "विस्परिंग पाइंस रेल हादसा (US-EPA-R4-2026-0707)"
+    assert fields["4 Prepared by Name"]["/V"] == "आर. ली"
+    assert "HZM-01" in fields["Methods of Contact phone pager cell etcRow2"]["/V"]
+
+
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        "not valid json at all",
+        '{"Name": "रमेश कुमार"}',  # missing required Gender and ER
+        '{"Name": "रमेश कुमार", "Gender": "Male", "ER": "Yes", "Extra": "hallucinated"}',
+        '{"Name": "रमेश कुमार", "Gender": "InvalidOption", "ER": "Yes"}',
+        '{"Name": 12345, "Gender": "Male", "ER": "Yes"}',
+    ],
+    ids=["malformed-json", "missing-required", "extra-key", "invalid-enum", "wrong-type"],
+)
+def test_fill_hindi_strict_schema_rejects_invalid_model_output_before_write_pdf(tmp_path, bad_payload):
+    pdf_path = _radio_form(tmp_path / "radio.pdf")
+    out_path = tmp_path / "should_not_exist.pdf"
+    with (
+        patch.object(filler, "call_model", return_value=bad_payload),
+        patch.object(filler, "write_pdf") as write_mock,
+        pytest.raises(LLMResponseError),
+    ):
+        filler.fill(pdf_path, "रमेश कुमार आपातकालीन कक्ष में भर्ती हैं।", str(out_path), language="hi")
+    write_mock.assert_not_called()
+    assert not out_path.exists()
 

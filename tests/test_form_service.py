@@ -114,5 +114,35 @@ def test_common_terms_in_every_language(db, narrative, terms):
     assert {term["word"] for term in common_terms} == terms
 
 
+def test_analytics_numbers(db):
+    db.add(Template(id=1, name="ICS 201", fields={}, pdf_path="ics_201.pdf"))
+    db.add(Template(id=2, name="ICS 213", fields={}, pdf_path="ics_213.pdf"))
+    for day, template_id in [(1, 1), (1, 1), (1, 2), (4, 1)]:
+        db.add(FormSubmission(
+            template_id=template_id,
+            input_text="Fire on Ridge Road.",
+            output_pdf_path="filled.pdf",
+            created_at=datetime(2026, 12, day, 12, tzinfo=timezone.utc),
+        ))
+    db.commit()
+
+    analytics = FormService().get_analytics(db)
+
+    assert analytics["active_days"] == 2
+    assert analytics["average_per_active_day"] == 2
+    assert analytics["busiest_day"] == {"date": "2026-12-01", "count": 3}
+    assert [day["count"] for day in analytics["by_date"]] == [3, 0, 0, 1]
+    assert [t["percentage"] for t in analytics["by_template"]] == [75, 25]
+
+
+def test_analytics_without_submissions(db):
+    analytics = FormService().get_analytics(db)
+
+    assert analytics["active_days"] == 0
+    assert analytics["average_per_active_day"] == 0
+    assert analytics["busiest_day"] is None
+    assert analytics["by_date"] == []
+
+
 def test_every_supported_language_has_stopwords():
     assert set(_STOPWORDS) == {language.value for language in SupportedLanguage}

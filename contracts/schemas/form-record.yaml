@@ -189,12 +189,30 @@ SubmissionAnalytics:
   type: object
   required:
     - total_submissions
+    - active_days
+    - average_per_active_day
+    - busiest_day
     - by_template
     - by_date
     - common_terms
   properties:
     total_submissions:
       type: integer
+    active_days:
+      type: integer
+      description: Days with at least one submission
+    average_per_active_day:
+      type: number
+    busiest_day:
+      type: object
+      nullable: true
+      description: The first day with the most submissions, null without submissions
+      properties:
+        date:
+          type: string
+          format: date
+        count:
+          type: integer
     by_template:
       type: array
       description: Submission count per template, most used first
@@ -205,9 +223,13 @@ SubmissionAnalytics:
             type: string
           count:
             type: integer
+          percentage:
+            type: number
+            description: Share of all submissions
     by_date:
       type: array
-      description: Submission count per day, oldest first
+      description: Submission count per day, oldest first. Days without submissions
+        in between are 0
       items:
         type: object
         properties:

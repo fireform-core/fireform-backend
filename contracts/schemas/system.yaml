@@ -95,6 +95,14 @@ LLMModel:
       type: boolean
       nullable: true
       description: True when the model ID was manually entered and validated
+    language_compatible:
+      type: boolean
+      nullable: true
+      description: Present when GET /system/llm/models is filtered by ?language=<code>
+    language_note:
+      type: string
+      nullable: true
+      description: Explanation when language_compatible is false
 
 DownloadableModel:
   type: object
@@ -145,7 +153,8 @@ LLMProviderModels:
       nullable: true
       description: Machine readable reason, one of LLM_AUTH_FAILED (key rejected),
         LLM_UNAVAILABLE (can't be reached or timed out), LLM_RATE_LIMITED (rate
-        limited or out of quota), LLM_MODEL_NOT_FOUND, LLM_BAD_RESPONSE
+        limited or out of quota), LLM_MODEL_NOT_FOUND, LLM_BAD_RESPONSE,
+        UNSUPPORTED_LANGUAGE_MODEL
     models:
       type: array
       description: Models that can be picked. With <PROVIDER>_MODELS=* this is
@@ -350,6 +359,11 @@ LLMTestRequest:
       type: string
       nullable: true
       description: Defaults to the provider's default model
+    language:
+      allOf:
+        - $ref: "enums.yaml#/SupportedLanguage"
+      nullable: true
+      description: Optional target language to check model compatibility before probing
 
 LLMTestResult:
   type: object
@@ -377,7 +391,8 @@ LLMTestResult:
       nullable: true
       description: Machine readable reason, one of LLM_AUTH_FAILED (key rejected),
         LLM_UNAVAILABLE (can't be reached or timed out), LLM_RATE_LIMITED (rate
-        limited or out of quota), LLM_MODEL_NOT_FOUND, LLM_BAD_RESPONSE
+        limited or out of quota), LLM_MODEL_NOT_FOUND, LLM_BAD_RESPONSE,
+        UNSUPPORTED_LANGUAGE_MODEL
 
 SchemaVersion:
   type: object

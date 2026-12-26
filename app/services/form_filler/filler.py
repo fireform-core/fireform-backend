@@ -15,8 +15,11 @@ import os
 
 from pypdf import PdfWriter
 
+from app.api.schemas.enums import SupportedLanguage
 from app.models.models import Profile
 from app.services import llm
+from app.services.llm.base import parse_json_object, validate_json_schema
+from app.services.llm.language_support import normalize_supported_language, strict_schema_for_language
 
 from . import template
 from .geometry import CHECKBOX, RADIOBUTTON, SIGNATURE, drop_null_parents, on_state, page_widgets
@@ -24,8 +27,18 @@ from .geometry import CHECKBOX, RADIOBUTTON, SIGNATURE, drop_null_parents, on_st
 _PROMPT_DIR = os.path.join(os.path.dirname(__file__), "prompts")
 
 
+def _canonical_language_code(language: str | None) -> str:
+    raw = (language or "").strip()
+    if not raw:
+        return "en"
+    try:
+        return SupportedLanguage(raw).value
+    except ValueError:
+        return raw.lower()
+
+
 def get_base_prompt(language: str = "en") -> str:
-    lang = language.lower() if language else "en"
+    lang = _canonical_language_code(language)
     prompt_file = os.path.join(_PROMPT_DIR, f"prompt_{lang}.txt")
     if os.path.isfile(prompt_file):
         with open(prompt_file, "r", encoding="utf-8") as f:
@@ -40,6 +53,9 @@ def get_base_prompt(language: str = "en") -> str:
 PROMPT_EN = get_base_prompt("en")
 PROMPT_ES = get_base_prompt("es")
 PROMPT_CA = get_base_prompt("ca")
+PROMPT_HI = get_base_prompt("hi")
+PROMPT_ZH_HANS = get_base_prompt(SupportedLanguage.zh_hans.value)
+PROMPT_FR = get_base_prompt("fr")
 PROMPT = PROMPT_EN
 
 
@@ -77,6 +93,35 @@ _PREPARER_TEXT = {
         "name": "Nom",
         "position": "Càrrec/Títol",
     },
+    "hi": {
+        "rule": (
+            "13. <form_preparer> ब्लॉक उस व्यक्ति को दर्शाता है जो यह फ़ॉर्म भर रहा है। इसका उपयोग केवल "
+            "'Prepared by' नाम और पद/शीर्षक फ़ील्ड के लिए करें, और केवल तब जब घटना के विवरण में यह न बताया गया हो "
+            "कि फ़ॉर्म किसने तैयार किया। इस व्यक्ति को कभी भी किसी तालिका, संपर्क सूची, असाइनमेंट या अन्य फ़ील्ड में "
+            "न डालें। अन्य सभी फ़ील्ड केवल घटना के विवरण से ही आने चाहिए।"
+        ),
+        "name": "नाम",
+        "position": "पद/शीर्षक",
+    },
+    "zh-Hans": {
+        "rule": (
+            "13. <form_preparer> 模块表示填写此表格的人员。仅用于填写 'Prepared by' 姓名和职务/头衔字段，"
+            "且仅在事件叙述未说明填表人时使用。切勿将该人员放入任何表格、联系人列表、任务分配或其他字段中。"
+            "所有其他字段仍必须仅来自事件叙述。"
+        ),
+        "name": "姓名",
+        "position": "职务/头衔",
+    },
+    "fr": {
+        "rule": (
+            "13. Le bloc <form_preparer> représente la personne qui remplit ce formulaire. Utilisez-le "
+            "uniquement pour les champs de nom et de poste/titre « Prepared by », et seulement lorsque le récit "
+            "n'indique pas qui a préparé le formulaire. Ne placez jamais cette personne dans un tableau, une liste "
+            "de contacts, une affectation ou tout autre champ. Tous les autres champs doivent provenir uniquement du récit."
+        ),
+        "name": "Nom",
+        "position": "Poste/Titre",
+    },
 }
 
 
@@ -86,7 +131,7 @@ def append_profile_context(prompt: str, profile: Profile = None, language: str =
     if not profile:
         return prompt
 
-    text = _PREPARER_TEXT.get((language or "en").lower(), _PREPARER_TEXT["en"])
+    text = _PREPARER_TEXT.get(_canonical_language_code(language), _PREPARER_TEXT["en"])
     block = (
         "<form_preparer>\n"
         f"{text['name']}: {profile.name}\n"
@@ -107,6 +152,7 @@ def fill(
     registry=None,
     profile: Profile = None,
     language: str = "en",
+    strict_schema: bool | None = None,
 ):
     """Fill pdf_path from the narrative. Writes the PDF when out_path is given.
 
@@ -114,14 +160,22 @@ def fill(
     schema sent to the LLM, the exact prompt, the raw model output,
     and the flat {widget name: value} dict used to fill the PDF.
     """
+    lang = normalize_supported_language(language)
     schema, tables, groups = template.create_template(pdf_path)
     strip_empty_descriptions(schema["properties"])
 
-    prompt = build_prompt(narrative, schema, description, profile, language=language)
-    response_text = call_model(prompt, schema, model, provider, registry=registry)
+    prompt = build_prompt(narrative, schema, description, profile, language=lang.value)
+    call_kwargs = {"registry": registry}
+    if lang is not SupportedLanguage.en:
+        call_kwargs["language"] = lang.value
+    response_text = call_model(prompt, schema, model, provider, **call_kwargs)
+
+    parsed_output = json.loads(parse_json_object(response_text))
+    strict = strict_schema_for_language(lang) if strict_schema is None else strict_schema
+    validate_json_schema(parsed_output, schema, require_required=strict, forbid_extra=strict)
 
     # Tables come back as arrays of rows; map them to widget names
-    values = template.expand_output(json.loads(response_text), tables, groups)
+    values = template.expand_output(parsed_output, tables, groups)
 
     if out_path:
         write_pdf(pdf_path, values, out_path)
@@ -146,6 +200,7 @@ def strip_empty_descriptions(props):
 
 
 def build_prompt(narrative, schema, description="", profile: Profile = None, language: str = "en"):
+    lang = normalize_supported_language(language)
     # Omitted entirely when blank so the model is not handed an empty block.
     context = f"<template_description>\n{description}\n</template_description>\n\n" if description else ""
     user_content = (
@@ -156,14 +211,17 @@ def build_prompt(narrative, schema, description="", profile: Profile = None, lan
         + json.dumps(schema["properties"], indent=2, ensure_ascii=False)
         + "\n</target_json_schema>"
     )
-    base_prompt = get_base_prompt(language).rstrip() + "\n\n" + user_content
-    return append_profile_context(base_prompt, profile, language=language)
+    base_prompt = get_base_prompt(lang.value).rstrip() + "\n\n" + user_content
+    return append_profile_context(base_prompt, profile, language=lang.value)
 
 
-def call_model(prompt, schema, model=None, provider=None, registry=None):
+def call_model(prompt, schema, model=None, provider=None, registry=None, *, language: str = "en"):
     """The answer as JSON text shaped by the schema. None falls back to the defaults."""
+    lang = normalize_supported_language(language)
     active_registry = registry or llm.get_registry()
-    return active_registry.generate_json(prompt, schema, provider, model)
+    if lang is SupportedLanguage.en:
+        return active_registry.generate_json(prompt, schema, provider, model)
+    return active_registry.generate_json(prompt, schema, provider, model, language=lang.value)
 
 
 def write_pdf(pdf_path, values, out_path):

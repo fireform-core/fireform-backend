@@ -37,7 +37,7 @@ FormFillRequest:
       allOf:
         - $ref: "enums.yaml#/SupportedLanguage"
       default: "en"
-      description: Target language for prompt generation and form filling (e.g. en, es, ca)
+      description: Target language for prompt generation and form filling (en, es, ca, hi, zh-Hans, fr)
     include_profile_context:
       type: boolean
       default: false
@@ -101,7 +101,7 @@ AsyncFormFillRequest:
       allOf:
         - $ref: "enums.yaml#/SupportedLanguage"
       default: "en"
-      description: Target language for prompt generation and form filling (e.g. en, es, ca)
+      description: Target language for prompt generation and form filling (en, es, ca, hi, zh-Hans, fr)
     include_profile_context:
       type: boolean
       default: false

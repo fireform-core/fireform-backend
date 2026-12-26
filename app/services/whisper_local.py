@@ -45,11 +45,14 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
 
-def _segments(samples: np.ndarray) -> list[tuple[float, str]]:
+def _segments(samples: np.ndarray, language: str | None = None) -> list[tuple[float, str]]:
     """(end time in seconds, text) for each stretch of speech Whisper finds."""
     if samples.size == 0:
         return []
-    segments, _info = _get_model().transcribe(samples, beam_size=1, condition_on_previous_text=False)
+    transcribe_kwargs = {"beam_size": 1, "condition_on_previous_text": False}
+    if language:
+        transcribe_kwargs["language"] = language
+    segments, _info = _get_model().transcribe(samples, **transcribe_kwargs)
     return [(seg.end, _clean(seg.text)) for seg in segments if _clean(seg.text)]
 
 
@@ -68,10 +71,11 @@ def _decode(audio_bytes: bytes) -> np.ndarray:
     return np.concatenate(chunks).astype(np.float32) / 32768.0
 
 
-def transcribe_bytes(audio_bytes: bytes) -> str:
+def transcribe_bytes(audio_bytes: bytes, language: str | None = None) -> str:
     """Transcribe an uploaded audio file."""
     try:
-        return _clean(" ".join(text for _end, text in _segments(_decode(audio_bytes))))
+        lang_kw = {"language": language} if language else {}
+        return _clean(" ".join(text for _end, text in _segments(_decode(audio_bytes), **lang_kw)))
     except Exception as exc:
         raise RuntimeError(f"Transcription failed: {exc}") from exc
 
@@ -86,11 +90,12 @@ class StreamingTranscriber:
 
     COMMIT_AFTER_SECONDS = 15.0
 
-    def __init__(self):
+    def __init__(self, language: str | None = None):
         self._pcm = bytearray()
         self._committed_bytes = 0
         self._committed_text: list[str] = []
         self._lock = threading.Lock()
+        self._language = language
 
     def feed(self, chunk: bytes) -> None:
         with self._lock:
@@ -106,7 +111,9 @@ class StreamingTranscriber:
         with self._lock:
             tail = bytes(self._pcm[self._committed_bytes:])
         tail = tail[: len(tail) - len(tail) % 2]
-        segments = _segments(np.frombuffer(tail, dtype="<i2").astype(np.float32) / 32768.0)
+        samples = np.frombuffer(tail, dtype="<i2").astype(np.float32) / 32768.0
+        lang_kw = {"language": self._language} if self._language else {}
+        segments = _segments(samples, **lang_kw)
         text = _clean(" ".join(self._committed_text + [t for _end, t in segments]))
 
         if len(tail) / 2 / SAMPLE_RATE >= self.COMMIT_AFTER_SECONDS and len(segments) > 1:

@@ -135,3 +135,15 @@ class SupportedLanguage(str, Enum):
     en = "en"
     es = "es"
     ca = "ca"
+    hi = "hi"
+    zh_hans = "zh-Hans"
+    fr = "fr"
+
+    @classmethod
+    def _missing_(cls, value: object):
+        if isinstance(value, str):
+            cleaned = value.strip().casefold()
+            for member in cls:
+                if member.value.casefold() == cleaned:
+                    return member
+        return None

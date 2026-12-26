@@ -13,7 +13,12 @@ from app.api.schemas.forms import (
 from app.core import paths
 from app.core.config import AUDIO_CONTENT_TYPES, RETENTION_PERIOD_DAYS
 from app.services import llm
-from app.services.whisper import call_whisper_asr
+from app.services.whisper import (
+    call_whisper_asr,
+    normalize_transcription_language,
+    validate_whisper_for_language,
+    whisper_lang_kwargs,
+)
 from app.core.errors.base import AppError
 from app.db.repositories import get_template, get_form_submission, delete_form_submission
 from app.services.form import FormService
@@ -77,7 +82,13 @@ def list_models():
 
 
 @router.post("/transcribe", response_model=TranscriptionResponse)
-def transcribe(audio: UploadFile = File(...)):
+def transcribe(
+    audio: UploadFile = File(...),
+    language: str | None = Query(
+        default=None,
+        description="Optional language code (en, es, ca, hi, zh-Hans, fr, or auto). zh-Hans maps to zh at Whisper.",
+    ),
+):
     """Forward recorded audio to the local Whisper ASR sidecar and return text.
 
     Mirrors the Ollama wiring: WHISPER_HOST points at the whisper service
@@ -85,6 +96,8 @@ def transcribe(audio: UploadFile = File(...)):
     audio is streamed straight through to the local STT service and never
     persisted — no PII leaves the machine.
     """
+    norm_lang = normalize_transcription_language(language)
+
     # Reject non-audio files here, otherwise Whisper fails to decode them and
     # the client gets a 502 for what is its own mistake.
     ext = check_audio_format(audio.filename)
@@ -103,11 +116,15 @@ def transcribe(audio: UploadFile = File(...)):
             error_code="FILE_TOO_LARGE",
             detail={"max_size_bytes": _MAX_AUDIO_BYTES, "received_size_bytes": len(content)},
         )
+
+    validate_whisper_for_language(norm_lang)
+
     try:
         text = call_whisper_asr(
             content,
             audio.filename,
             audio.content_type or AUDIO_CONTENT_TYPES[ext],
+            **whisper_lang_kwargs(norm_lang),
         )
     except ConnectionError as exc:
         raise AppError(str(exc), status_code=503, error_code="STT_UNAVAILABLE")

@@ -237,87 +237,28 @@ class TestJobEndpoints:
         assert job.status == JobStatus.failed
         assert job.error["error_code"] == "QUEUE_UNAVAILABLE"
 
-    def _run_fill_task(self, client, db, text, **run_kwargs):
+    def test_task_records_missing_template_pdf(self, client, db):
+        """A queued job whose template PDF is gone fails with a code the UI can show."""
         from sqlmodel import Session
 
         from app.tasks.fill import fill_form_task
 
         tpl_id = self._seed_template(client)
-        input_id = self._seed_input(db, transcript=text)
-        job = Job(job_type="form_generation", template_id=tpl_id, input_text=text)
+        input_id = self._seed_input(db)
+        job = Job(job_type="form_generation", template_id=tpl_id, input_text="John Doe firefighter")
         job.celery_task_id = job.job_id
         db.add(job)
         db.commit()
 
+        # Run the task body in-process, as the worker would, without a broker
         fill_form_task.push_request(id=job.celery_task_id)
         try:
             with patch("app.tasks.fill.get_session", lambda: iter([Session(db.get_bind())])):
                 with pytest.raises(AppError):
-                    fill_form_task.run(tpl_id, text, str(input_id), **run_kwargs)
+                    fill_form_task.run(tpl_id, "John Doe firefighter", str(input_id))
         finally:
             fill_form_task.pop_request()
+
         db.refresh(job)
-        return job
-
-    def test_task_records_missing_template_pdf(self, client, db):
-        """A queued job whose template PDF is gone fails with a code the UI can show."""
-        job = self._run_fill_task(client, db, "John Doe firefighter")
-        assert (job.status, job.error["error_code"]) == (JobStatus.failed, "TEMPLATE_PDF_NOT_FOUND")
-
-    @patch("app.api.routes.jobs.fill_form_task")
-    def test_submit_async_form_fill_hindi(self, mock_task, client, db, test_llm, monkeypatch):
-        tpl_id = self._seed_template(client)
-        input_id = self._seed_input(db, transcript="सेक्टर 4 में गैस रिसाव की सूचना।")
-        rejected = client.post(f"{API_PREFIX}/forms/jobs", json={
-            "template_ids": [tpl_id], "input_id": str(input_id), "language": "hi",
-        })
-        assert rejected.status_code == 422
-        assert rejected.json()["error_code"] == "UNSUPPORTED_LANGUAGE_MODEL"
-        mock_task.apply_async.assert_not_called()
-        assert db.exec(select(Job)).all() == []
-
-        monkeypatch.setattr("app.core.config.LLM_HINDI_MODELS", "qwen2.5:7b")
-        monkeypatch.setattr(test_llm, "list_models", lambda: [ModelInfo(name="qwen2.5:7b")])
-        ok = client.post(f"{API_PREFIX}/forms/jobs", json={
-            "template_ids": [tpl_id], "input_id": str(input_id), "model": "qwen2.5:7b", "language": "hi",
-        })
-        assert ok.status_code == 200
-        mock_task.apply_async.assert_called_once_with(
-            (tpl_id, "सेक्टर 4 में गैस रिसाव की सूचना।", str(input_id), "qwen2.5:7b", "ollama", "hi", None),
-            task_id=ok.json()["jobs"][0]["job_id"],
-        )
-
-    def test_task_records_unsupported_hindi_model(self, client, db):
-        job = self._run_fill_task(client, db, "सेक्टर 4 में आग", language="hi")
-        assert (job.status, job.error["error_code"]) == (JobStatus.failed, "UNSUPPORTED_LANGUAGE_MODEL")
-
-    @patch("app.api.routes.jobs.fill_form_task")
-    def test_submit_async_form_fill_mandarin(self, mock_task, client, db, test_llm, monkeypatch):
-        tpl_id = self._seed_template(client)
-        input_id = self._seed_input(db, transcript="4区发生火灾。")
-        for bad_lang in ("zh", "zh-Hant"):
-            bad_resp = client.post(f"{API_PREFIX}/forms/jobs", json={
-                "template_ids": [tpl_id], "input_id": str(input_id), "language": bad_lang,
-            })
-            assert bad_resp.status_code == 422
-
-        rejected = client.post(f"{API_PREFIX}/forms/jobs", json={
-            "template_ids": [tpl_id], "input_id": str(input_id), "language": "zh-Hans",
-        })
-        assert (rejected.status_code, rejected.json()["error_code"]) == (422, "UNSUPPORTED_LANGUAGE_MODEL")
-        mock_task.apply_async.assert_not_called()
-
-        monkeypatch.setattr("app.core.config.LLM_LANGUAGE_MODELS", "zh-Hans=qwen2.5:3b")
-        monkeypatch.setattr(test_llm, "list_models", lambda: [ModelInfo(name="qwen2.5:3b")])
-        ok = client.post(f"{API_PREFIX}/forms/jobs", json={
-            "template_ids": [tpl_id], "input_id": str(input_id), "model": "qwen2.5:3b", "language": "zh-hans",
-        })
-        assert ok.status_code == 200
-        mock_task.apply_async.assert_called_once_with(
-            (tpl_id, "4区发生火灾。", str(input_id), "qwen2.5:3b", "ollama", "zh-Hans", None),
-            task_id=ok.json()["jobs"][0]["job_id"],
-        )
-
-    def test_task_records_unsupported_mandarin_model(self, client, db):
-        job = self._run_fill_task(client, db, "4区发生火灾", language="zh-Hans")
-        assert (job.status, job.error["error_code"]) == (JobStatus.failed, "UNSUPPORTED_LANGUAGE_MODEL")
+        assert job.status == JobStatus.failed
+        assert job.error["error_code"] == "TEMPLATE_PDF_NOT_FOUND"

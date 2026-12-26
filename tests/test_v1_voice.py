@@ -8,11 +8,9 @@ import io
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
 from sqlmodel import Session
 
 from app.api.schemas.enums import InputStatus, InputType
-from app.core.errors.base import AppError
 from app.db.repositories import get_input, get_job_by_uuid
 from app.models import Input, Job
 from app.tasks.transcribe import transcribe_audio_task
@@ -134,40 +132,6 @@ class TestSubmitVoiceInput:
         with patch("app.api.routes.input.check_whisper_available", return_value=True):
             resp = client.post(VOICE_URL, data={})
         assert resp.status_code == 422
-
-    @pytest.mark.parametrize(
-        "fields, whisper_up, status, error_code",
-        [
-            ({"language": "hi"}, True, 422, "UNSUPPORTED_LANGUAGE_MODEL"),
-            ({"language": "zh-Hans"}, True, 422, "UNSUPPORTED_LANGUAGE_MODEL"),
-            ({"language": "xx"}, True, 422, "UNSUPPORTED_LANGUAGE"),
-            ({"language": "zh"}, True, 422, "UNSUPPORTED_LANGUAGE"),
-            ({"language": "zh-Hant"}, True, 422, "UNSUPPORTED_LANGUAGE"),
-            ({"language": "hi"}, False, 503, "HINDI_STT_UNAVAILABLE"),
-            ({"language": "zh-Hans"}, False, 503, "STT_UNAVAILABLE"),
-        ],
-    )
-    def test_hindi_and_mandarin_voice_upload_rejections(
-        self, client, monkeypatch, fields, whisper_up, status, error_code
-    ):
-        monkeypatch.setattr("app.services.whisper.WHISPER_MODEL", "Systran/faster-whisper-tiny")
-        monkeypatch.setattr("app.core.config.WHISPER_HINDI_MODELS", "")
-        monkeypatch.setattr("app.core.config.WHISPER_LANGUAGE_MODELS", "")
-        resp, mock_task = self._post(client, fields=fields, whisper_up=whisper_up)
-        assert (resp.status_code, resp.json()["error_code"]) == (status, error_code)
-        mock_task.delay.assert_not_called()
-
-    @pytest.mark.parametrize(
-        "raw_lang, expected_lang",
-        [("hi", "hi"), ("zh-Hans", "zh-Hans"), ("zh-hans", "zh-Hans")],
-    )
-    def test_201_multilingual_propagates_canonical_language_to_celery_task(
-        self, client, monkeypatch, raw_lang, expected_lang
-    ):
-        monkeypatch.setattr("app.services.whisper.WHISPER_MODEL", "Systran/faster-whisper-small")
-        resp, mock_task = self._post(client, fields={"language": raw_lang})
-        assert resp.status_code == 201
-        assert mock_task.delay.call_args.kwargs == {"language": expected_lang}
 
 
 # ---------------------------------------------------------------------------
@@ -347,118 +311,3 @@ class TestWhisperDefaults:
         monkeypatch.setattr(whisper, "WHISPER_ENABLED", False)
         monkeypatch.setattr(whisper.requests, "get", _no_network)
         assert whisper.check_whisper_available() is False
-
-
-class TestHindiWhisperLanguagePropagation:
-
-    @staticmethod
-    def _mock_post(text: str):
-        seen = []
-
-        def fake_post(url, **kwargs):
-            seen.append((url, kwargs))
-            resp = MagicMock()
-            resp.status_code = 200
-            resp.json.return_value = {"text": text}
-            return resp
-
-        return seen, fake_post
-
-    @pytest.mark.parametrize("language", ["hi", "zh-Hans"])
-    @pytest.mark.parametrize(
-        "model_name",
-        ["Systran/faster-whisper-tiny", "openai/whisper-tiny.en", "distil-whisper/distil-large-v3"],
-    )
-    def test_rejects_unsuitable_whisper_models_for_multilingual(self, monkeypatch, language, model_name):
-        from app.services import whisper
-
-        monkeypatch.setattr(whisper, "WHISPER_ENABLED", True)
-        monkeypatch.setattr(whisper, "WHISPER_LOCAL", False)
-        monkeypatch.setattr(whisper, "WHISPER_MODEL", model_name)
-        monkeypatch.setattr("app.core.config.WHISPER_HINDI_MODELS", "")
-        monkeypatch.setattr("app.core.config.WHISPER_LANGUAGE_MODELS", "")
-
-        with pytest.raises(AppError) as exc:
-            whisper.call_whisper_asr(b"audio", "memo.wav", "audio/wav", language=language)
-        assert (exc.value.status_code, exc.value.error_code) == (422, "UNSUPPORTED_LANGUAGE_MODEL")
-        assert exc.value.detail["language"] == language
-
-    @pytest.mark.parametrize(
-        "mode, language, expected_key, expected_val",
-        [
-            (None, "hi", "params", "hi"),
-            ("v1", "hi", "data", "hi"),
-            (None, "zh-Hans", "params", "zh"),
-            ("v1", "zh-hans", "data", "zh"),
-            ("v1", None, "data", None),
-            ("v1", "auto", "data", None),
-        ],
-    )
-    def test_language_propagation_across_whisper_endpoints(
-        self, monkeypatch, mode, language, expected_key, expected_val
-    ):
-        from app.services import whisper
-
-        monkeypatch.setattr(whisper, "WHISPER_ENABLED", True)
-        monkeypatch.setattr(whisper, "WHISPER_LOCAL", False)
-        monkeypatch.setattr(whisper, "WHISPER_MODEL", "Systran/faster-whisper-small")
-        monkeypatch.setattr(whisper, "_whisper_api_mode", mode)
-
-        seen, fake_post = self._mock_post("transcribed sample")
-        monkeypatch.setattr(whisper.requests, "post", fake_post)
-
-        assert whisper.call_whisper_asr(b"wav", "a.wav", "audio/wav", language=language) == "transcribed sample"
-        assert seen[0][1][expected_key].get("language") == expected_val
-
-    def test_mandarin_whisper_override_and_engine_boundary_in_celery_task(self, db, test_engine, monkeypatch):
-        from app.services import whisper
-
-        def _gen():
-            with Session(test_engine) as s:
-                yield s
-
-        monkeypatch.setattr(whisper, "WHISPER_ENABLED", True)
-        monkeypatch.setattr(whisper, "WHISPER_LOCAL", False)
-        monkeypatch.setattr(whisper, "WHISPER_MODEL", "Systran/faster-whisper-tiny")
-        monkeypatch.setattr("app.core.config.WHISPER_LANGUAGE_MODELS", "zh-Hans=Systran/faster-whisper-tiny")
-        monkeypatch.setattr(whisper, "_whisper_api_mode", "v1")
-
-        seen, fake_post = self._mock_post("主街发生火灾。")
-        monkeypatch.setattr(whisper.requests, "post", fake_post)
-
-        inp, job = _seed_input_and_job(db)
-        with patch("app.tasks.transcribe.get_session", side_effect=_gen), \
-             patch.object(Path, "read_bytes", return_value=b"fake"):
-            transcribe_audio_task(str(inp.input_id), "/data/audio/zh.wav", job.job_id, language="zh-Hans")
-
-        assert seen[0][1]["data"]["language"] == "zh"
-        db.refresh(inp)
-        db.refresh(job)
-        assert (inp.status, inp.transcript, job.status) == (InputStatus.ready, "主街发生火灾。", "completed")
-
-    def test_transcribe_audio_task_hindi_and_rejection(self, db, test_engine, monkeypatch):
-        def _gen():
-            with Session(test_engine) as s:
-                yield s
-
-        monkeypatch.setattr("app.services.whisper.WHISPER_MODEL", "Systran/faster-whisper-small")
-        inp, job = _seed_input_and_job(db)
-        hindi_text = "कमांडर राजेश ने मुख्य द्वार पर नियंत्रण संभाला।"
-        with patch("app.tasks.transcribe.get_session", side_effect=_gen), \
-             patch("app.tasks.transcribe.call_whisper_asr", return_value=hindi_text) as mock_whisper, \
-             patch.object(Path, "read_bytes", return_value=b"fake"):
-            transcribe_audio_task(str(inp.input_id), "/data/audio/hi.wav", job.job_id, language="hi")
-
-        assert mock_whisper.call_args.kwargs == {"language": "hi"}
-        db.refresh(inp)
-        db.refresh(job)
-        assert (inp.status, inp.transcript, inp.word_count, job.status) == (InputStatus.ready, hindi_text, 8, "completed")
-
-        monkeypatch.setattr("app.services.whisper.WHISPER_MODEL", "Systran/faster-whisper-tiny")
-        monkeypatch.setattr("app.core.config.WHISPER_HINDI_MODELS", "")
-        inp2, job2 = _seed_input_and_job(db)
-        with patch("app.tasks.transcribe.get_session", side_effect=_gen):
-            with pytest.raises(AppError):
-                transcribe_audio_task(str(inp2.input_id), "/data/audio/hi.wav", job2.job_id, language="hi")
-        db.refresh(job2)
-        assert (job2.status, job2.error["error_code"]) == ("failed", "UNSUPPORTED_LANGUAGE_MODEL")

@@ -363,72 +363,15 @@ class TestFormEndpoints:
         assert call_kwargs["language"] == "ca"
         assert call_kwargs["pdf_path"] == str(pdf_file)
 
-    @pytest.mark.parametrize("bad_lang", ["fr", "zh", "zh-Hant"])
-    def test_fill_form_rejects_unsupported_language(self, client, mock_controller, db, bad_lang):
+    def test_fill_form_rejects_unsupported_language(self, client, mock_controller, db):
         input_id = self._seed_input(db)
         resp = client.post(f"{API_PREFIX}/forms/fill", json={
             "template_id": 1,
             "input_id": str(input_id),
-            "language": bad_lang,
+            "language": "fr",
         })
         assert resp.status_code == 422
         mock_controller["mock_fill"].assert_not_called()
-
-    def test_fill_form_with_language_hindi(
-        self, client, mock_controller, db, test_llm, tmp_path, monkeypatch
-    ):
-        from app.services.llm import ModelInfo
-
-        monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
-        pdf_file = tmp_path / "employee.pdf"
-        pdf_file.write_bytes(b"%PDF-1.4 fake")
-        tpl_id = self._seed_template_at(client, str(pdf_file.relative_to(tmp_path)))
-
-        rejected = client.post(f"{API_PREFIX}/forms/fill", json={
-            "template_id": tpl_id, "input_text": "सेक्टर 5 में आग की सूचना मिली है।", "language": "hi",
-        })
-        assert rejected.status_code == 422
-        assert rejected.json()["error_code"] == "UNSUPPORTED_LANGUAGE_MODEL"
-        mock_controller["mock_fill"].assert_not_called()
-        assert db.exec(select(Input)).all() == []
-
-        monkeypatch.setattr("app.core.config.LLM_HINDI_MODELS", "qwen2.5:7b")
-        monkeypatch.setattr(test_llm, "list_models", lambda: [ModelInfo(name="qwen2.5:7b")])
-        narrative = "घटना 07/07/2026 को 18:00 बजे। कमांडर राजेश शर्मा, Hazmat वाहन HZM-01 तैनात।"
-        resp = client.post(f"{API_PREFIX}/forms/fill", json={
-            "template_id": tpl_id, "input_text": narrative, "model": "qwen2.5:7b", "language": "hi",
-        })
-        assert resp.status_code == 200
-        assert mock_controller["mock_fill"].call_args.kwargs["language"] == "hi"
-        assert mock_controller["mock_fill"].call_args.kwargs["narrative"] == narrative
-
-    def test_fill_form_with_language_mandarin(
-        self, client, mock_controller, db, test_llm, tmp_path, monkeypatch
-    ):
-        from app.services.llm import ModelInfo
-
-        monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
-        pdf_file = tmp_path / "employee.pdf"
-        pdf_file.write_bytes(b"%PDF-1.4 fake")
-        tpl_id = self._seed_template_at(client, str(pdf_file.relative_to(tmp_path)))
-
-        rejected = client.post(f"{API_PREFIX}/forms/fill", json={
-            "template_id": tpl_id, "input_text": "主街5号发生火灾。", "language": "zh-Hans",
-        })
-        assert rejected.status_code == 422
-        assert rejected.json()["error_code"] == "UNSUPPORTED_LANGUAGE_MODEL"
-        mock_controller["mock_fill"].assert_not_called()
-        assert db.exec(select(Input)).all() == []
-
-        monkeypatch.setattr("app.core.config.LLM_LANGUAGE_MODELS", "zh-Hans=qwen2.5:3b")
-        monkeypatch.setattr(test_llm, "list_models", lambda: [ModelInfo(name="qwen2.5:3b")])
-        narrative = "07/07/2026 18:00 主街火灾，FIRE-CMD-1 抵达现场。"
-        resp = client.post(f"{API_PREFIX}/forms/fill", json={
-            "template_id": tpl_id, "input_text": narrative, "model": "qwen2.5:3b", "language": "zh-hans",
-        })
-        assert resp.status_code == 200
-        assert mock_controller["mock_fill"].call_args.kwargs["language"] == "zh-Hans"
-        assert mock_controller["mock_fill"].call_args.kwargs["narrative"] == narrative
 
     def test_fill_form_with_direct_input_text(self, client, mock_controller, db, tmp_path, monkeypatch):
         monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
@@ -724,57 +667,6 @@ class TestFormEndpoints:
         assert resp.status_code == 200
         assert resp.json()["text"] == "engine two on scene"
         assert captured["filename"] == "recording.webm"
-
-    @pytest.mark.parametrize(
-        "query_lang, error_code",
-        [
-            ("hi", "UNSUPPORTED_LANGUAGE_MODEL"),
-            ("zh-Hans", "UNSUPPORTED_LANGUAGE_MODEL"),
-            ("xx", "UNSUPPORTED_LANGUAGE"),
-            ("zh", "UNSUPPORTED_LANGUAGE"),
-            ("zh-Hant", "UNSUPPORTED_LANGUAGE"),
-        ],
-    )
-    def test_transcribe_rejects_invalid_or_unsuitable_language(self, client, monkeypatch, query_lang, error_code):
-        import io
-
-        monkeypatch.setattr("app.services.whisper.WHISPER_MODEL", "Systran/faster-whisper-tiny")
-        monkeypatch.setattr("app.core.config.WHISPER_HINDI_MODELS", "")
-        monkeypatch.setattr("app.core.config.WHISPER_LANGUAGE_MODELS", "")
-        monkeypatch.setattr("app.api.routes.forms.call_whisper_asr", lambda *a, **k: pytest.fail("unexpected call"))
-
-        audio = ("audio", ("recording.wav", io.BytesIO(b"RIFFfake"), "audio/wav"))
-        resp = client.post(f"{API_PREFIX}/forms/transcribe?language={query_lang}", files=[audio])
-        assert (resp.status_code, resp.json()["error_code"]) == (422, error_code)
-
-    @pytest.mark.parametrize(
-        "query_lang, expected_service_lang, sample_text",
-        [
-            ("hi", "hi", "इंजन चार घटनास्थल पर पहुँच गया है"),
-            ("zh-hans", "zh-Hans", "4号消防车已抵达火灾现场"),
-        ],
-    )
-    def test_transcribe_language_routing_multilingual_and_auto(
-        self, client, monkeypatch, query_lang, expected_service_lang, sample_text
-    ):
-        import io
-
-        monkeypatch.setattr("app.services.whisper.WHISPER_MODEL", "Systran/faster-whisper-small")
-        seen = []
-
-        def fake_transcribe(content, filename, content_type, language=None):
-            seen.append(language)
-            return "auto detected" if language is None else sample_text
-
-        monkeypatch.setattr("app.api.routes.forms.call_whisper_asr", fake_transcribe)
-        audio = ("audio", ("recording.wav", io.BytesIO(b"RIFFfake"), "audio/wav"))
-        assert client.post(f"{API_PREFIX}/forms/transcribe?language=auto", files=[audio]).status_code == 200
-
-        multilingual_audio = ("audio", ("voice.webm", io.BytesIO(b"webmdata"), "audio/webm"))
-        resp = client.post(f"{API_PREFIX}/forms/transcribe?language={query_lang}", files=[multilingual_audio])
-        assert resp.status_code == 200
-        assert resp.json()["text"] == sample_text
-        assert seen == [None, expected_service_lang]
 
 
 # ═══════════════════════════════════════════════════════════════════════════

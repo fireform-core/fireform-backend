@@ -20,26 +20,66 @@ services:
       start_period: 30s
       start_interval: 1s
 
-  ollama:
-    image: ollama/ollama:latest
-    container_name: fireform-ollama
-    # Bundled Ollama is opt-in: it starts only with the bundled-ollama profile
-    # (the Makefile's COMPOSE adds it by default). Leave the profile off to use
-    # an Ollama outside Docker instead; see `make fireform-native` and
-    # OLLAMA_HOST in docker/.env.example.
-    profiles: ["bundled-ollama"]
-    ports:
-      - "127.0.0.1:11434:11434"
+  llama-model-init:
+    image: alpine:3.20
+    container_name: fireform-llama-model-init
+    profiles: ["bundled-llama-cpp"]
     volumes:
-      - ollama_data:/root/.ollama
+      - llama_models:/models
+    environment:
+      - MODEL_FILE=${LLAMA_CPP_MODEL_FILE:-Qwen2.5-1.5B-Instruct-Q4_K_M.gguf}
+      - MODEL_URL=${LLAMA_CPP_MODEL_URL:-https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf}
+    command:
+      - "sh"
+      - "-c"
+      - |
+        if [ -s "/models/$$MODEL_FILE" ]; then
+          echo "Model /models/$$MODEL_FILE already present."
+          exit 0
+        fi
+        apk add --no-cache curl >/dev/null
+        echo "Downloading $$MODEL_FILE..."
+        curl -fSL --continue-at - "$$MODEL_URL" -o "/models/$$MODEL_FILE.part"
+        mv "/models/$$MODEL_FILE.part" "/models/$$MODEL_FILE"
+        echo "Downloaded /models/$$MODEL_FILE."
+    restart: "no"
+    networks:
+      - fireform-network
+
+  llama-cpp:
+    image: ${LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
+    container_name: fireform-llama-cpp
+    # Bundled llama.cpp is opt-in: it starts only with the bundled-llama-cpp profile
+    # (the Makefile's COMPOSE adds it by default). Leave the profile off to use
+    # a llama-server outside Docker instead; see `make fireform-native` and
+    # LLAMA_CPP_BASE_URL in docker/.env.example.
+    profiles: ["bundled-llama-cpp"]
+    depends_on:
+      llama-model-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - llama_models:/models:ro
+    command:
+      - "--model"
+      - "/models/${LLAMA_CPP_MODEL_FILE:-Qwen2.5-1.5B-Instruct-Q4_K_M.gguf}"
+      - "--alias"
+      - "${LLAMA_CPP_MODEL_ALIAS:-Qwen2.5-1.5B-Instruct-Q4_K_M}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "--ctx-size"
+      - "${LLAMA_CPP_CTX_SIZE:-32768}"
     networks:
       - fireform-network
     healthcheck:
-      test: ["CMD-SHELL", "ollama list || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 30s
+      start_period: 60s
       start_interval: 2s
 
   whisper:
@@ -92,12 +132,13 @@ services:
         condition: service_started
       redis:
         condition: service_healthy
-    # No dependency on Ollama: it may be the bundled container, the host, or a
-    # remote server. A fill that can't reach it fails with an error; nothing
+    # No dependency on llama.cpp: it may be the bundled container, the host, or
+    # a remote server. A fill that can't reach it fails with an error; nothing
     # else in the app needs it at startup.
     extra_hosts:
-      # Lets OLLAMA_HOST=http://host.docker.internal:11434 reach an Ollama on
-      # the host. Automatic on Docker Desktop (Mac/Win); host-gateway adds Linux.
+      # Lets LLAMA_CPP_BASE_URL=http://host.docker.internal:8080/v1 (or an
+      # external Ollama on :11434) reach a server on the host. Automatic on
+      # Docker Desktop (Mac/Win); host-gateway adds Linux.
       - "host.docker.internal:host-gateway"
     entrypoint: ["sh", "docker/entrypoint.sh"]
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
@@ -137,7 +178,7 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-    # Runs the fill jobs; reaches Ollama the same way as the app (see above).
+    # Runs the fill jobs; reaches llama.cpp the same way as the app (see above).
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: ["celery", "-A", "app.core.celery:celery_app", "worker", "--loglevel=info", "--concurrency=4"]
@@ -162,7 +203,7 @@ services:
 volumes:
   postgres_data:
     driver: local
-  ollama_data:
+  llama_models:
     driver: local
   whisper_models:
     driver: local

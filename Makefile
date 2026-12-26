@@ -1,14 +1,16 @@
-.PHONY: help init fireform fireform-native build up up-native native-banner down logs logs-app logs-ollama shell pull-model test clean super-clean status ready-banner wait-healthy sync docs
+.PHONY: help init fireform fireform-native build up up-native native-banner down logs logs-app logs-llama logs-worker shell pull-model test clean super-clean status ready-banner wait-healthy sync docs
 
-# Bundled Ollama is behind a compose profile. COMPOSE includes it, so every
-# standard target runs the full in-Docker stack as before. COMPOSE_NATIVE leaves
-# it out, for an Ollama on the host or a remote server (see fireform-native).
-COMPOSE        = docker compose -f docker/dev/compose.yml --profile bundled-ollama
-COMPOSE_NATIVE = docker compose -f docker/dev/compose.yml
+# Bundled llama.cpp is behind a compose profile. COMPOSE includes it, so every
+# standard target runs the full in-Docker stack. COMPOSE_NATIVE leaves it out,
+# for a llama-server on the host or a remote server (see fireform-native).
 ENV_DEV        = docker/.env.dev
+ENV_FILE_ARG   = $(if $(wildcard $(ENV_DEV)),--env-file $(ENV_DEV),)
+COMPOSE        = docker compose -f docker/dev/compose.yml $(ENV_FILE_ARG) --profile bundled-llama-cpp
+COMPOSE_NATIVE = docker compose -f docker/dev/compose.yml $(ENV_FILE_ARG)
 
-# Read OLLAMA_MODEL from .env.dev at runtime; fall back to default if file absent.
-OLLAMA_MODEL = $(shell grep -E '^OLLAMA_MODEL=' $(ENV_DEV) 2>/dev/null | cut -d= -f2 | tr -d '[:space:]' || echo qwen2.5:1.5b)
+# Read LLAMA_CPP_MODEL_ALIAS from .env.dev at runtime; fall back to default if file absent.
+LLAMA_CPP_MODEL_ALIAS = $(or $(shell grep -E '^LLAMA_CPP_MODEL_ALIAS=' $(ENV_DEV) 2>/dev/null | cut -d= -f2 | tr -d '[:space:]'),Qwen2.5-1.5B-Instruct-Q4_K_M)
+LLAMA_CPP_MODEL_FILE  = $(or $(shell grep -E '^LLAMA_CPP_MODEL_FILE=' $(ENV_DEV) 2>/dev/null | cut -d= -f2 | tr -d '[:space:]'),Qwen2.5-1.5B-Instruct-Q4_K_M.gguf)
 
 help:
 	@printf '%s\n' \
@@ -22,21 +24,21 @@ help:
 	@echo "FireForm Development Commands"
 	@echo "=============================="
 	@echo "make init         - First-time setup: check deps, create .env.dev, pick model"
-	@echo "make fireform     - Build images, start containers, pull Ollama model"
-	@echo "make fireform-native - Same, without the Ollama container or model download"
-	@echo "                    (uses OLLAMA_HOST from .env.dev: host or remote server)"
+	@echo "make fireform     - Build images, download GGUF model, start containers"
+	@echo "make fireform-native - Same, without the llama.cpp container or model download"
+	@echo "                    (uses LLAMA_CPP_BASE_URL from .env.dev: host or remote server)"
 	@echo "make build        - Build Docker images"
 	@echo "make up           - Start all containers (detached)"
-	@echo "make up-native    - Start all containers except Ollama (detached)"
+	@echo "make up-native    - Start all containers except llama.cpp (detached)"
 	@echo "make down         - Stop all containers"
 	@echo "make sync         - Fast-install new requirements.txt deps into running app (no rebuild)"
 	@echo "make status       - Show compact container health summary"
 	@echo "make logs         - Stream all container logs"
 	@echo "make logs-app     - Stream app container logs"
-	@echo "make logs-ollama  - Stream Ollama container logs"
+	@echo "make logs-llama   - Stream llama.cpp container logs"
 	@echo "make logs-worker  - Stream Celery worker logs"
 	@echo "make shell        - Open shell in running app container"
-	@echo "make pull-model   - Pull Ollama model from .env.dev ($(OLLAMA_MODEL))"
+	@echo "make pull-model   - Download GGUF model from .env.dev ($(LLAMA_CPP_MODEL_FILE))"
 	@echo "make test         - Run test suite"
 	@echo "make docs         - Serve interactive API docs from the OpenAPI contract"
 	@echo "make migrate      - Run pending Alembic migrations"
@@ -58,16 +60,10 @@ init:
 
 fireform:
 	@$(COMPOSE) up -d --build
-	@if $(COMPOSE) exec -T ollama ollama list 2>/dev/null | grep -q "^$(OLLAMA_MODEL)"; then \
-		echo "  Model $(OLLAMA_MODEL) already pulled."; \
-	else \
-		echo "  Pulling $(OLLAMA_MODEL)..."; \
-		$(COMPOSE) exec -T ollama ollama pull $(OLLAMA_MODEL); \
-	fi
 	@$(MAKE) --no-print-directory ready-banner
 
-# No Ollama container and no model pull: the app and worker use OLLAMA_HOST from
-# .env.dev, which must point at an Ollama that already has the model.
+# No llama.cpp container and no model download: the app and worker use
+# LLAMA_CPP_BASE_URL from .env.dev, which must point at a running llama-server.
 fireform-native:
 	@$(COMPOSE_NATIVE) up -d --build
 	@$(MAKE) --no-print-directory native-banner
@@ -85,12 +81,11 @@ up-native:
 
 native-banner:
 	@echo ""
-	@echo "Ollama is not in Docker. Using OLLAMA_HOST from $(ENV_DEV):"
-	@echo "   $$(grep -E '^OLLAMA_HOST=' $(ENV_DEV) | cut -d= -f2)"
-	@echo "Make sure $(OLLAMA_MODEL) is pulled there. For Ollama on this machine:"
-	@echo "   OLLAMA_HOST=0.0.0.0:11434 ollama serve   (listen beyond localhost)"
-	@echo "   ollama pull $(OLLAMA_MODEL)"
-	@echo "   OLLAMA_HOST=http://host.docker.internal:11434   (in $(ENV_DEV))"
+	@echo "llama.cpp is not in Docker. Using LLAMA_CPP_BASE_URL from $(ENV_DEV):"
+	@echo "   $$(grep -E '^LLAMA_CPP_BASE_URL=' $(ENV_DEV) 2>/dev/null | cut -d= -f2)"
+	@echo "Make sure $(LLAMA_CPP_MODEL_ALIAS) is loaded there. For llama-server on this machine:"
+	@echo "   llama-server --model $(LLAMA_CPP_MODEL_FILE) --alias $(LLAMA_CPP_MODEL_ALIAS) --host 0.0.0.0 --port 8080 --ctx-size 32768"
+	@echo "   LLAMA_CPP_BASE_URL=http://host.docker.internal:8080/v1   (in $(ENV_DEV))"
 	@$(MAKE) --no-print-directory ready-banner
 
 # Fast path for "I added a package": install the delta into the running container
@@ -137,8 +132,8 @@ logs:
 logs-app:
 	@$(COMPOSE) logs -f app
 
-logs-ollama:
-	@$(COMPOSE) logs -f ollama
+logs-llama:
+	@$(COMPOSE) logs -f llama-cpp
 
 logs-worker:
 	@$(COMPOSE) logs -f celery-worker
@@ -147,7 +142,7 @@ shell:
 	@$(COMPOSE) exec app /bin/sh
 
 pull-model:
-	@$(COMPOSE) exec -T ollama ollama pull $(OLLAMA_MODEL)
+	@$(COMPOSE) run --rm llama-model-init
 
 test:
 	@$(COMPOSE) exec -T app python3 -m pytest tests/ -v

@@ -69,6 +69,16 @@ _LLM_POLICIES: dict[SupportedLanguage, LLMLanguagePolicy] = {
             "(time/page or DD/MM date swaps); llama3.2:3b, qwen2.5:7b, and other local weights remain untested."
         ),
     ),
+    SupportedLanguage.pt_br: LLMLanguagePolicy(
+        label="Brazilian Portuguese (pt-BR)",
+        strict_schema=True,
+        requires_verified_local=True,
+        audit_note=(
+            "qwen2.5:1.5b (64.07%) and qwen2.5:3b (84.07%) showed Limited accuracy in audit #826 "
+            "(prep-time/page/org-tag errors or misextracted PositionTitle_8/radio channels); "
+            "qwen2.5:7b, llama3.2:3b, and other local weights remain untested."
+        ),
+    ),
 }
 
 

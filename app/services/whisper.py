@@ -42,6 +42,11 @@ _WHISPER_POLICIES: dict[SupportedLanguage, WhisperLanguagePolicy] = {
         label="French (fr)",
         reject_unsuitable=True,
     ),
+    SupportedLanguage.pt_br: WhisperLanguagePolicy(
+        whisper_code="pt",
+        label="Brazilian Portuguese (pt-BR)",
+        reject_unsuitable=True,
+    ),
 }
 
 

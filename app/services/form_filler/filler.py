@@ -56,6 +56,7 @@ PROMPT_CA = get_base_prompt("ca")
 PROMPT_HI = get_base_prompt("hi")
 PROMPT_ZH_HANS = get_base_prompt(SupportedLanguage.zh_hans.value)
 PROMPT_FR = get_base_prompt("fr")
+PROMPT_PT_BR = get_base_prompt(SupportedLanguage.pt_br.value)
 PROMPT = PROMPT_EN
 
 
@@ -121,6 +122,16 @@ _PREPARER_TEXT = {
         ),
         "name": "Nom",
         "position": "Poste/Titre",
+    },
+    "pt-BR": {
+        "rule": (
+            "13. O bloco <form_preparer> representa a pessoa que está preenchendo este formulário. Use-o apenas "
+            "para os campos de nome e cargo/título de 'Prepared by', e somente quando a narrativa não informar quem "
+            "preparou o formulário. Nunca coloque essa pessoa em nenhuma tabela, lista de contatos, atribuição ou "
+            "outro campo. Todos os demais campos devem vir exclusivamente da narrativa."
+        ),
+        "name": "Nome",
+        "position": "Cargo/Título",
     },
 }
 

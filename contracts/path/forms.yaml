@@ -248,7 +248,7 @@ transcribe:
         required: false
         schema:
           type: string
-        description: Optional ISO 639-1 / BCP-47 language code (en, es, ca, hi, zh-Hans, fr, or auto; zh-Hans maps to zh at Whisper)
+        description: Optional ISO 639-1 / BCP-47 language code (en, es, ca, hi, zh-Hans, fr, pt-BR, or auto; zh-Hans maps to zh and pt-BR maps to pt at Whisper)
     requestBody:
       required: true
       content:

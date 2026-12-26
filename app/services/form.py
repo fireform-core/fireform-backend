@@ -88,11 +88,29 @@ _STOPWORDS = {
         "déjà", "aussi", "bien", "ne", "pas", "non", "oui", "aujourd", "hui",
         "aujourd'hui",
     },
+    "pt-BR": {
+        "o", "a", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos",
+        "das", "no", "na", "nos", "nas", "ao", "aos", "à", "às", "em", "por", "pelo",
+        "pela", "pelos", "pelas", "para", "com", "sem", "sob", "sobre", "entre", "até",
+        "após", "antes", "durante", "desde", "e", "ou", "mas", "porém", "contudo",
+        "todavia", "entretanto", "porque", "pois", "como", "quando", "onde", "que",
+        "quem", "qual", "quais", "cujo", "cuja", "cujos", "cujas", "se", "este",
+        "esta", "estes", "estas", "isto", "esse", "essa", "esses", "essas", "isso",
+        "aquele", "aquela", "aqueles", "aquelas", "aquilo", "ele", "ela", "eles",
+        "elas", "nós", "você", "vocês", "seu", "sua", "seus", "suas", "meu", "minha",
+        "meus", "minhas", "nosso", "nossa", "nossos", "nossas", "é", "são", "ser",
+        "era", "eram", "foi", "foram", "está", "estão", "estava", "estavam", "estar",
+        "tem", "têm", "tinha", "tinham", "ter", "teve", "tiveram", "há", "havia",
+        "houve", "já", "não", "sim", "muito", "muita", "muitos", "muitas", "mais",
+        "menos", "também", "ainda", "então", "aqui", "ali", "lá", "tudo", "todo",
+        "toda", "todos", "todas", "outro", "outra", "outros", "outras", "mesmo",
+        "mesma", "mesmos", "mesmas", "pode", "podem",
+    },
 }
 
-# Spanish, Catalan, or French stop words that are real words in an English report (a van, ALS, hay, car).
+# Spanish, Catalan, French, or Portuguese stop words that are real words in an English report (a van, ALS, car, do, hay).
 # They don't count when guessing the language, so short English notes keep them.
-_ALSO_ENGLISH = {"als", "car", "hay", "per", "son", "van"}
+_ALSO_ENGLISH = {"als", "car", "do", "hay", "per", "son", "van"}
 
 # Devanagari combining marks (vowel signs, nukta, anusvara, visarga, virama) so
 # Python's re engine keeps whole Hindi words intact instead of splitting at matras.

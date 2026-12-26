@@ -1,6 +1,6 @@
-# Multilingual Support (English, Spanish, Catalan, Hindi, Simplified Chinese & French)
+# Multilingual Support (English, Spanish, Catalan, Hindi, Simplified Chinese, French & Brazilian Portuguese)
 
-FireForm supports multiple languages across the user interface and the underlying AI form-filling pipeline (Issue #744; Catalan added in #782; backend Hindi added in #827; backend Simplified Chinese `zh-Hans` added in #825; backend French `fr` added in #824). This document details model capabilities, prompt localization architecture, compatibility gates, and developer guidelines.
+FireForm supports multiple languages across the user interface and the underlying AI form-filling pipeline (Issue #744; Catalan added in #782; backend Hindi added in #827; backend Simplified Chinese `zh-Hans` added in #825; backend French `fr` added in #824; backend Brazilian Portuguese `pt-BR` added in #822). This document details model capabilities, prompt localization architecture, compatibility gates, and developer guidelines.
 
 ---
 
@@ -31,6 +31,12 @@ Both available local model families (`qwen2.5` and `llama3.2`) natively support 
 - **Date-Format & Schema Protections**: `app/services/form_filler/prompts/prompt_fr.txt` reinforces strict `MM/DD/YYYY` (avoiding French `DD/MM/YYYY` and `YYYY-MM-DD`), 24-hour `HH:MM`, separation of preparation vs. operational times, and French text with English technical identifiers intact. French fills enforce strict JSON Schema validation (`require_required=True, forbid_extra=True`).
 - **Whisper STT**: Whisper uses ISO 639-1 `fr` natively across `POST /forms/transcribe`, `POST /input/voice`, Celery `transcribe_audio`, `whisper_local.py`, and `WS /ws/transcribe` (passing `language=fr` explicitly instead of relying on automatic detection). Audit #826 observed transcription errors on Docker `Systran/faster-whisper-tiny` (even with forced `fr`), so `tiny`, `.en`, and `distil` models are rejected (`422 UNSUPPORTED_LANGUAGE_MODEL`) unless overridden via `WHISPER_LANGUAGE_MODELS="fr=<model>"`. Desktop `faster-whisper-small` weights remain **unverified** for French speech (`503 STT_UNAVAILABLE` if missing locally).
 
+### Brazilian Portuguese (`pt-BR`) Compatibility Gates & Limitations (#822 / #826)
+- **Canonical locale scope (`pt-BR` only; `pt-BR` → `pt` at Whisper)**: FireForm API endpoints, request schemas, async jobs, and error payloads accept `pt-BR` (normalized case-insensitively from `pt-br` / `PT-BR`) and **reject bare `pt` and European Portuguese `pt-PT`** with `422 UNSUPPORTED_LANGUAGE`. Audit #826 only evaluated Brazilian Portuguese phrasing (`Celular`, `Ramal`, `Planejamento`, `Seção`); European Portuguese (`pt-PT`) vocabulary and phonetics remain untested. Only at the Whisper engine boundary (`whisper_local`, Docker `/asr`, `/v1/audio/transcriptions`, and WS streaming) does `pt-BR` map to ISO 639-1 `pt`, because `faster-whisper` accepts `"pt"` rather than regional subtags.
+- **Local LLMs**: Audit #826 classified both `qwen2.5:1.5b` (`64.07%` raw accuracy: picked preparation time `16:30` for `Time From`, returned verbose `"Página 6..."`, and dropped `(County Fire)` / `(State DEQ)` / `(CSX RP)` org tags) and `qwen2.5:3b` (`84.07%` raw accuracy: misextracted `PositionTitle_8` as `"County Fire Chief"` and dropped `Rádio Canal 1` on rows 2–3) as **Limited** on Brazilian Portuguese, while `qwen2.5:7b`, `llama3.2:3b`, and all other local weights remain **untested** and are not presented as supported. Local models are therefore default-denied (`422 UNSUPPORTED_LANGUAGE_MODEL`) unless explicitly opted in via `LLM_LANGUAGE_MODELS="pt-BR=<model>"` after validating extraction accuracy. Hosted providers remain allowed when external providers are enabled (`LLM_ALLOW_EXTERNAL=true`).
+- **Date/Time & Schema Protections**: `app/services/form_filler/prompts/prompt_pt-BR.txt` enforces strict US `MM/DD/YYYY` dates (preventing `DD/MM/YYYY` and `YYYY-MM-DD`), 24-hour `HH:MM`, clear separation of document preparation time from operational start/end times and preparer title from commander/organization fields, concise numeric page values, preserved contact channels and technical IDs, and Brazilian Portuguese diacritics. Fills enforce strict JSON Schema validation (`require_required=True, forbid_extra=True`).
+- **Whisper STT**: Audit #826 evaluated only one short synthetic macOS TTS sample on Docker `Systran/faster-whisper-tiny` (**Limited**; not proof of general quality); `tiny`, `.en`, and `distil` Whisper models are rejected (`422 UNSUPPORTED_LANGUAGE_MODEL`) unless overridden via `WHISPER_LANGUAGE_MODELS="pt-BR=<model>"`. Desktop `faster-whisper-small` weights were absent in the audit environment and remain **unverified** for Portuguese speech (`503 STT_UNAVAILABLE` if missing locally).
+
 ---
 
 ## 2. Architecture Overview
@@ -48,7 +54,7 @@ Multilingual operation spans two integrated dimensions:
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                    FireForm Backend (FastAPI)               │
-│  - FormFill / AsyncFormFill schema accepts `language` (`hi` / `zh-Hans` / `fr` on backend) │
+│  - FormFill / AsyncFormFill schema accepts `language` (`hi` / `zh-Hans` / `fr` / `pt-BR` on backend) │
 │  - Selects localized prompt (prompts/prompt_<lang>.txt)     │
 │  - Adapts User Profile context to target language           │
 │  - Serializes Weather & Region context in target language   │
@@ -65,15 +71,15 @@ Multilingual operation spans two integrated dimensions:
 
 ### 2.1 Prompt Engineering Strategy
 - **Schema Key Preservation**: Form field names and schema keys are invariant. Even when filling forms in Spanish or Hindi, the JSON keys match the PDF widget field names exactly.
-- **Value Extraction**: Narrative summaries, incident descriptions, and textual values are extracted in the target language (`en`, `es`, `ca`, `hi`, `zh-Hans`, or `fr`). Hindi, Simplified Chinese, and French prompts instruct keeping source-language facts without translating to English while preserving English technical terms/IDs and enforce `MM/DD/YYYY` / `HH:MM` date-time formatting.
-- **Strict Non-English Validation & Font Caveat**: Hindi, Simplified Chinese, and French fills require all schema keys, valid enums/types, and reject extra keys (`validate_json_schema(..., require_required=True, forbid_extra=True)`). Standard PDF forms using `/Helv` Type1 WinAnsi fonts emit `pypdf` encoding warnings while still storing UTF Devanagari or Chinese strings in `/V`.
+- **Value Extraction**: Narrative summaries, incident descriptions, and textual values are extracted in the target language (`en`, `es`, `ca`, `hi`, `zh-Hans`, `fr`, or `pt-BR`). Hindi, Simplified Chinese, French, and Brazilian Portuguese prompts instruct keeping source-language facts without translating to English while preserving English technical terms/IDs and enforce `MM/DD/YYYY` / `HH:MM` date-time formatting.
+- **Strict Non-English Validation & Font Caveat**: Hindi, Simplified Chinese, French, and Brazilian Portuguese fills require all schema keys, valid enums/types, and reject extra keys (`validate_json_schema(..., require_required=True, forbid_extra=True)`). Standard PDF forms using `/Helv` Type1 WinAnsi fonts emit `pypdf` encoding warnings while still storing UTF Devanagari or Chinese strings in `/V`.
 - **Boolean / Checkbox Consistency**: Checkbox rules remain strictly mapped (`Yes` / `Off`) to maintain compatibility with `pypdf` widget appearance states.
 
 ### 2.2 Context Adaptation
-- **User Profile Context**: When `include_profile_context` is set, the profile is added as the form's preparer (see `docs/PROFILE_CONTEXT.md`). The extra prompt rule and the `<form_preparer>` labels are localized per language in `_PREPARER_TEXT` (`filler.py`): `Name` / `Position/Title`, `Nombre` / `Cargo/Título`, `Nom` / `Càrrec/Títol`, `नाम` / `पद/शीर्षक`, `姓名` / `职务/头衔`, `Nom` / `Poste/Titre`.
+- **User Profile Context**: When `include_profile_context` is set, the profile is added as the form's preparer (see `docs/PROFILE_CONTEXT.md`). The extra prompt rule and the `<form_preparer>` labels are localized per language in `_PREPARER_TEXT` (`filler.py`): `Name` / `Position/Title`, `Nombre` / `Cargo/Título`, `Nom` / `Càrrec/Títol`, `नाम` / `पद/शीर्षक`, `姓名` / `职务/头衔`, `Nom` / `Poste/Titre`, `Nome` / `Cargo/Título`.
 - **Weather Intelligence**: Hourly weather metrics (temperature, relative humidity, precipitation, wind speed) format with localized units and Spanish/English metric names.
 - **Geocoding / ZIP Code**: Nominatim address lookup parses queries in either language, extracting postal codes and place names.
-- **Voice Language Routing & Analytics**: Explicit `language` (`en`, `es`, `ca`, `hi`, `zh-Hans`, `fr`, or `auto`/omitted for auto-detection) propagates across `POST /forms/transcribe`, `POST /input/voice`, Celery `transcribe_audio`, and `WS /ws/transcribe` (converting `zh-Hans` → `zh` only at Whisper engines; passing `fr` natively). Analytics (`app/services/form.py`) preserves Devanagari combining marks (`_DEVANAGARI_MARKS`), segments unspaced Han runs on stop-particles to retain meaningful 2-character Chinese terms (e.g. `火灾`, `消防`, `现场`), and filters French stopwords including apostrophe fragments of `aujourd'hui` (`aujourd`, `hui`).
+- **Voice Language Routing & Analytics**: Explicit `language` (`en`, `es`, `ca`, `hi`, `zh-Hans`, `fr`, `pt-BR`, or `auto`/omitted for auto-detection) propagates across `POST /forms/transcribe`, `POST /input/voice`, Celery `transcribe_audio`, and `WS /ws/transcribe` (converting `zh-Hans` → `zh` and `pt-BR` → `pt` only at Whisper engines; passing `fr` natively). Analytics (`app/services/form.py`) preserves Devanagari combining marks (`_DEVANAGARI_MARKS`), segments unspaced Han runs on stop-particles to retain meaningful 2-character Chinese terms (e.g. `火灾`, `消防`, `现场`), and filters French/Portuguese stopwords while keeping shared English words like `car` and `do` in `_ALSO_ENGLISH`.
 
 ---
 
@@ -130,10 +136,21 @@ French (requires configured hosted provider or `LLM_LANGUAGE_MODELS="fr=<model>"
 }
 ```
 
-### Hindi, Simplified Chinese & French Voice Transcription
-- `POST /api/v1/forms/transcribe?language=hi` / `?language=zh-Hans` / `?language=fr` (multipart `audio`)
-- `POST /api/v1/input/voice` (multipart `audio_file` + form field `language=hi`, `zh-Hans`, or `fr`)
-- `WS /ws/transcribe?language=hi&translate=false` / `?language=zh-Hans&translate=false` / `?language=fr&translate=false` (omitting `language` or using `language=auto` keeps automatic detection; `zh-Hans` maps to `zh` at the Whisper engine boundary, while `fr` passes natively)
+Brazilian Portuguese (requires configured hosted provider or `LLM_LANGUAGE_MODELS="pt-BR=<model>"` opt-in after validating local model accuracy; bare `pt` and `pt-PT` are rejected):
+```json
+{
+  "template_id": 1,
+  "input_text": "A viatura 4 atendeu um incêndio na Rua Principal.",
+  "provider": "gemini",
+  "model": "gemini-2.5-flash",
+  "language": "pt-BR"
+}
+```
+
+### Hindi, Simplified Chinese, French & Brazilian Portuguese Voice Transcription
+- `POST /api/v1/forms/transcribe?language=hi` / `?language=zh-Hans` / `?language=fr` / `?language=pt-BR` (multipart `audio`)
+- `POST /api/v1/input/voice` (multipart `audio_file` + form field `language=hi`, `zh-Hans`, `fr`, or `pt-BR`)
+- `WS /ws/transcribe?language=hi&translate=false` / `?language=zh-Hans&translate=false` / `?language=fr&translate=false` / `?language=pt-BR&translate=false` (omitting `language` or using `language=auto` keeps automatic detection; `zh-Hans` → `zh` and `pt-BR` → `pt` at the Whisper engine boundary, while `fr` passes natively)
 
 ### Asynchronous Form Fill (`POST /api/v1/forms/jobs`)
 ```json
@@ -148,7 +165,7 @@ French (requires configured hosted provider or `LLM_LANGUAGE_MODELS="fr=<model>"
 
 ## 4. Adding New Languages
 
-To introduce a new language (e.g., Portuguese `pt`):
+To introduce a new language (e.g., Italian `it`):
 1. Add the language code to `SupportedLanguage` in `app/api/schemas/enums.py`.
 2. Add a localized prompt file under `app/services/form_filler/prompts/prompt_<lang>.txt`. Keep the same 12 numbered rules: the profile rule is appended as rule 13.
 3. Add the language to `_PREPARER_TEXT` in `app/services/form_filler/filler.py` (rule 13 plus the `name` / `position` labels).

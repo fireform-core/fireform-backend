@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 from sqlmodel import Session
 
-from app.api.schemas.enums import LLMProvider
+from app.api.schemas.enums import LLMProvider, SupportedLanguage
 from app.core import paths
 from app.core.config import DATA_DIR, FIREFORM_DESKTOP
 from app.core.errors.base import AppError
@@ -23,6 +23,7 @@ from app.models.models import Profile
 from app.services import llm
 from app.services.form_filler import filler
 from app.services.input import InputService
+from app.services.llm.language_support import normalize_supported_language
 from app.services.pdf_signer import sign_pdf_if_configured
 
 logger = logging.getLogger(__name__)
@@ -59,14 +60,33 @@ _STOPWORDS = {
         "estan", "estat", "estava", "estaven", "ha", "han", "hem", "haver", "havia",
         "havien", "va", "van", "vam", "vaig",
     },
+    "hi": {
+        "और", "के", "की", "को", "का", "से", "में", "पर", "है", "हैं", "था", "थे", "थी",
+        "थीं", "यह", "वह", "इस", "उस", "इन", "उन", "एक", "लिए", "द्वारा", "साथ", "गया",
+        "गई", "गए", "किया", "होगा", "करने", "कहा", "बताया", "सभी", "कुछ", "कोई", "नहीं",
+        "लेकिन", "तथा", "एवं", "जब", "तब", "जहाँ", "यहाँ", "वहाँ", "कहाँ", "क्यों", "कैसे",
+        "अपना", "अपने", "अपनी", "हुआ", "हुई", "हुए", "रहा", "रही", "रहे", "सकता", "सकती",
+        "सकते", "पास", "बाद", "पहले", "बिना", "भी", "ही", "तो", "जो", "जिसे", "जिसने",
+        "होता", "होती", "होते",
+    },
 }
 
 # Spanish or Catalan stop words that are real words in an English report (a van, ALS, hay).
 # They don't count when guessing the language, so short English notes keep them.
 _ALSO_ENGLISH = {"als", "hay", "per", "son", "van"}
 
-# Letters of any language. Catalan also has "·" inside words, like in "col·lisió".
-_WORD = re.compile(r"\b[^\W\d_]+(?:·[^\W\d_]+)*\b")
+# Devanagari combining marks (vowel signs, nukta, anusvara, visarga, virama) so
+# Python's re engine keeps whole Hindi words intact instead of splitting at matras.
+_DEVANAGARI_MARKS = "\u0900-\u0903\u093a-\u094f\u0951-\u0957\u0962-\u0963"
+
+# Letters of any language plus optional Devanagari combining marks. Catalan also
+# has "·" inside words, like in "col·lisió".
+_WORD_UNIT = rf"(?:[^\W\d_][{_DEVANAGARI_MARKS}]*)+"
+_WORD = re.compile(
+    rf"(?<![\w{_DEVANAGARI_MARKS}])"
+    rf"{_WORD_UNIT}(?:·{_WORD_UNIT})*"
+    rf"(?![\w{_DEVANAGARI_MARKS}])"
+)
 
 
 def _get_terms(narrative: str) -> list[str]:
@@ -93,8 +113,9 @@ class FormService:
         include_profile_context: bool = False,
     ) -> FormSubmission:
         # Before anything is stored, so a bad pick leaves no stray input behind
+        lang = normalize_supported_language(language)
         registry = llm.effective_registry(session)
-        choice = registry.resolve(provider, model)
+        choice = registry.resolve(provider, model, language=lang.value)
         if input_id is not None and not input_text:
             transcript = self.input_service.resolve_transcript(session, input_id)
         elif input_text:
@@ -124,7 +145,7 @@ class FormService:
             choice.model,
             choice.provider,
             registry=registry,
-            language=language,
+            language=lang.value,
             profile=profile,
         )
 
@@ -140,7 +161,11 @@ class FormService:
         language: str = "en",
         profile: Profile | None = None,
     ) -> FormSubmission:
+        lang = normalize_supported_language(language)
         registry = registry or llm.effective_registry(session)
+        if lang is SupportedLanguage.hi:
+            choice = registry.resolve(provider, model, verify=False, language=lang.value)
+            model, provider = choice.model, choice.provider
         resolved_pdf = paths._resolve_project_file(template.pdf_path)
         if not resolved_pdf.is_file():
             # The template row is there but its PDF was moved or deleted on disk
@@ -172,7 +197,7 @@ class FormService:
             model=model,
             description=template.description,
             registry=registry,
-            language=language,
+            language=lang.value,
             profile=profile,
         )
         signing_warning: str | None = None

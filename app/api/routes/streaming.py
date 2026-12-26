@@ -3,7 +3,7 @@ import json
 import logging
 import re
 import time
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlmodel import Session
@@ -17,10 +17,16 @@ from app.core.config import (
     WHISPER_LOCAL,
     WHISPER_WS_URL,
 )
+from app.core.errors.base import AppError
 from app.db.database import engine
 from app.models import Input
 from app.services import llm, whisper_local
-from app.services.whisper import call_whisper_asr, check_whisper_available
+from app.services.whisper import (
+    call_whisper_asr,
+    check_whisper_available,
+    ensure_whisper_for_language,
+    whisper_lang_kwargs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +93,20 @@ async def _translate_text_to_english(text: str) -> str:
         return ""
 
 
+def _build_whisper_ws_url(base_url: str, language: str | None) -> str:
+    if not language:
+        return base_url
+    parts = urlsplit(base_url)
+    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "language"]
+    params.append(("language", language))
+    return urlunsplit(parts._replace(query=urlencode(params)))
+
+
+async def _ws_error(websocket: WebSocket, error_code: str, message: str, close_code: int = 1008) -> None:
+    await websocket.send_json({"type": "error", "error_code": error_code, "message": message})
+    await websocket.close(code=close_code, reason=error_code)
+
+
 @router.websocket("/ws/transcribe")
 async def websocket_transcribe(websocket: WebSocket) -> None:
     """Bi-directional streaming transcription and live translation gateway.
@@ -117,41 +137,45 @@ async def websocket_transcribe(websocket: WebSocket) -> None:
         await websocket.close(code=1008, reason="Streaming disabled")
         return
 
-    # 2. Check if Whisper service is available
-    if not WHISPER_ENABLED or not check_whisper_available():
-        await websocket.send_json({
-            "type": "error",
-            "error_code": "WHISPER_UNAVAILABLE",
-            "message": (
-                "Speech transcription service is unavailable. "
-                "Ensure the Whisper Docker sidecar or local Whisper service is running."
-            ),
-        })
-        await websocket.close(code=1011, reason="Whisper service unavailable")
-        return
-
-    # Query params
+    # Query params & Whisper availability/compatibility checks
     query_str = websocket.scope.get("query_string", b"").decode("utf-8")
     query_params = parse_qs(query_str)
     enable_translation = query_params.get("translate", ["true"])[0].lower() in ("true", "1", "yes")
+    raw_language = query_params.get("language", [None])[0]
+
+    try:
+        norm_lang = ensure_whisper_for_language(
+            raw_language,
+            available_fn=lambda: WHISPER_ENABLED and check_whisper_available(),
+            unavailable_code="WHISPER_UNAVAILABLE",
+        )
+    except AppError as exc:
+        await _ws_error(
+            websocket,
+            exc.error_code or "UNSUPPORTED_LANGUAGE",
+            exc.message,
+            close_code=1008 if exc.status_code == 422 else 1011,
+        )
+        return
 
     if WHISPER_LOCAL:
-        await _transcribe_locally(websocket)
+        await _transcribe_locally(websocket, **whisper_lang_kwargs(norm_lang))
         return
 
     # Connect to upstream faster-whisper-server WebSocket
+    upstream_ws_url = _build_whisper_ws_url(WHISPER_WS_URL, norm_lang)
     try:
         upstream_ws = await websockets.connect(
-            WHISPER_WS_URL,
+            upstream_ws_url,
             ping_interval=20,
             ping_timeout=20,
         )
     except Exception as exc:
-        logger.exception("Failed to connect to upstream Whisper WebSocket at %s", WHISPER_WS_URL)
+        logger.exception("Failed to connect to upstream Whisper WebSocket at %s", upstream_ws_url)
         await websocket.send_json({
             "type": "error",
             "error_code": "UPSTREAM_CONNECT_FAILED",
-            "message": f"Could not connect to Whisper engine at {WHISPER_WS_URL}: {exc}",
+            "message": f"Could not connect to Whisper engine at {upstream_ws_url}: {exc}",
         })
         await websocket.close(code=1011, reason="Upstream connection failed")
         return
@@ -279,7 +303,9 @@ async def websocket_transcribe(websocket: WebSocket) -> None:
             wav_bytes = wav_io.getvalue()
             full_transcript = await loop.run_in_executor(
                 None,
-                lambda: call_whisper_asr(wav_bytes, "recording.wav", "audio/wav", vad_filter=True),
+                lambda: call_whisper_asr(
+                    wav_bytes, "recording.wav", "audio/wav", vad_filter=True, **whisper_lang_kwargs(norm_lang)
+                ),
             )
             final_transcript = re.sub(r"\s+", " ", full_transcript or "").strip() or final_transcript
         except Exception as exc:
@@ -330,10 +356,10 @@ async def _finish(websocket: WebSocket, final_transcript: str, final_translation
 _LOCAL_INTERIM_STEP_SECONDS = 1.0
 
 
-async def _transcribe_locally(websocket: WebSocket) -> None:
+async def _transcribe_locally(websocket: WebSocket, language: str | None = None) -> None:
     """Same client protocol as the sidecar path, transcribed in this process."""
     loop = asyncio.get_running_loop()
-    transcriber = whisper_local.StreamingTranscriber()
+    transcriber = whisper_local.StreamingTranscriber(**whisper_lang_kwargs(language))
     stopped = asyncio.Event()
 
     async def send_interims() -> None:

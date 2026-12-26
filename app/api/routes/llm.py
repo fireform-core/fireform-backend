@@ -10,7 +10,7 @@ from starlette.background import BackgroundTask
 from sqlmodel import Session
 
 from app.api.deps import get_db
-from app.api.schemas.enums import LLMProvider
+from app.api.schemas.enums import LLMProvider, SupportedLanguage
 from app.api.schemas.system import (
     DownloadableModel,
     LLMModelChoice,
@@ -24,6 +24,7 @@ from app.api.schemas.system import (
     ModelInfo,
 )
 from app.services import llm
+from app.services.llm.language_support import check_model_language_support
 from app.services.llm.errors import (
     LLMModelInUseError,
     LLMModelNotInstalledError,
@@ -34,6 +35,16 @@ from app.services.llm.ollama import OllamaLLM
 router = APIRouter(prefix="/system/llm", tags=["system"])
 
 
+def _annotate_model(
+    provider: LLMProvider, model, language: SupportedLanguage | None
+) -> ModelInfo:
+    info = ModelInfo.model_validate(model)
+    if language is None:
+        return info
+    compatible, reason = check_model_language_support(provider, model.name, language)
+    return info.model_copy(update={"language_compatible": compatible, "language_note": reason})
+
+
 # Fields without a value are left out: hosted providers only give a model name,
 # Ollama adds size, quantization, whether the model is loaded, and downloadable models.
 @router.get(
@@ -42,15 +53,18 @@ router = APIRouter(prefix="/system/llm", tags=["system"])
     response_model_exclude_none=True,
     summary="List the LLM providers and models that can fill forms",
 )
-def list_llm_models(refresh: bool = False, db: Session = Depends(get_db)):
+def list_llm_models(
+    refresh: bool = False,
+    language: SupportedLanguage | None = None,
+    db: Session = Depends(get_db),
+):
     registry = llm.effective_registry(db)
     providers: list[LLMProviderModels] = []
     for c in registry.catalog(refresh):
-        downloadable = (
-            [DownloadableModel.model_validate(d) for d in c.downloadable]
-            if c.downloadable
-            else None
-        )
+        raw_downloadable = [
+            d for d in (c.downloadable or ())
+            if language is None or check_model_language_support(c.provider, d.name, language)[0]
+        ]
         providers.append(
             LLMProviderModels(
                 provider=c.provider,
@@ -58,8 +72,12 @@ def list_llm_models(refresh: bool = False, db: Session = Depends(get_db)):
                 default_model=c.default_model,
                 detail=c.detail,
                 error_code=c.error_code,
-                models=[ModelInfo.model_validate(m) for m in c.models],
-                downloadable=downloadable,
+                models=[_annotate_model(c.provider, m, language) for m in c.models],
+                downloadable=(
+                    [DownloadableModel.model_validate(d) for d in raw_downloadable]
+                    if raw_downloadable
+                    else None
+                ),
             )
         )
     return LLMModels(
@@ -76,7 +94,11 @@ def list_llm_models(refresh: bool = False, db: Session = Depends(get_db)):
 )
 def test_llm_model(body: LLMTestRequest | None = None, db: Session = Depends(get_db)):
     body = body or LLMTestRequest()
-    check = llm.ModelValidator(llm.effective_registry(db)).probe(body.provider, body.model)
+    check = llm.ModelValidator(llm.effective_registry(db)).probe(
+        body.provider,
+        body.model,
+        language=body.language,
+    )
     return LLMTestResult.model_validate(check)
 
 

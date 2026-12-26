@@ -15,10 +15,11 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 
-from app.api.schemas.enums import LLMProvider
+from app.api.schemas.enums import LLMProvider, SupportedLanguage
 from app.services.llm.base import DownloadableModelInfo, LLM, ModelInfo
 from app.services.llm.errors import LLMError, LLMNotAvailableError, LLMResponseError
 from app.services.llm.factory import create_llm
+from app.services.llm.language_support import normalize_supported_language, validate_model_for_language
 from app.services.llm.settings import LLMSettings, ProviderSettings
 from app.services.llm.specs import DEFAULT_OLLAMA_INSTALLABLE_MODELS
 
@@ -111,7 +112,11 @@ class LLMRegistry:
         return listing
 
     def resolve(
-        self, provider: LLMProvider | str | None = None, model: str | None = None, verify: bool = True
+        self,
+        provider: LLMProvider | str | None = None,
+        model: str | None = None,
+        verify: bool = True,
+        language: SupportedLanguage | str | None = None,
     ) -> ModelChoice:
         """Turn what a request asked for into a provider and model that can run.
 
@@ -120,6 +125,8 @@ class LLMRegistry:
         provider can't be reached. verify=False skips asking the provider, for
         callers that are about to send it a prompt anyway.
         """
+        if language is not None:
+            normalize_supported_language(language)
         provider = self._parse_provider(provider)
         settings = self._settings_for(provider)
         model = model or settings.default_model
@@ -127,30 +134,36 @@ class LLMRegistry:
             raise LLMNotAvailableError(f"{provider.value} has no default model. Name one.")
         choice = ModelChoice(provider, model)
 
-        # The default was checked at startup, every fill without a model lands here
-        if choice == self.default:
-            return choice
-        if not settings.models.allows(model):
-            raise LLMNotAvailableError(
-                f"{model} is not in {settings.spec.setting('MODELS')}. Pick one GET /system/llm/models lists."
-            )
-        if not verify:
-            return choice
+        # The default was checked at startup, every fill without a model lands here.
+        if choice != self.default:
+            if not settings.models.allows(model):
+                raise LLMNotAvailableError(
+                    f"{model} is not in {settings.spec.setting('MODELS')}. Pick one GET /system/llm/models lists."
+                )
+            if verify:
+                listing = self.provider_catalog(provider)
+                if listing.error:
+                    # Same type as the original, so a wrong key stays LLM_AUTH_FAILED
+                    raise type(listing.error)(listing.error.message)
+                if not listing.offers(model):
+                    raise LLMNotAvailableError(
+                        f"{provider.value} does not offer {model}. Pick one GET /system/llm/models lists."
+                    )
 
-        listing = self.provider_catalog(provider)
-        if listing.error:
-            # Same type as the original, so a wrong key stays LLM_AUTH_FAILED
-            raise type(listing.error)(listing.error.message)
-        if not listing.offers(model):
-            raise LLMNotAvailableError(
-                f"{provider.value} does not offer {model}. Pick one GET /system/llm/models lists."
-            )
+        if language is not None:
+            validate_model_for_language(choice.provider, choice.model, language)
         return choice
 
     def generate_json(
-        self, prompt: str, schema: dict, provider: LLMProvider | str | None = None, model: str | None = None
+        self,
+        prompt: str,
+        schema: dict,
+        provider: LLMProvider | str | None = None,
+        model: str | None = None,
+        *,
+        language: SupportedLanguage | str | None = None,
     ) -> str:
-        choice = self.resolve(provider, model)
+        choice = self.resolve(provider, model, language=language)
         return self.client(choice.provider).generate_json(prompt, schema, choice.model)
 
     def _read(self, settings: ProviderSettings) -> ProviderCatalog:

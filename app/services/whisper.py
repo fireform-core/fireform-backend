@@ -1,12 +1,112 @@
 import requests
 
+from app.api.schemas.enums import SupportedLanguage
+from app.core import config
 from app.core.config import WHISPER_ENABLED, WHISPER_HOST, WHISPER_LOCAL, WHISPER_MODEL
+from app.core.errors.base import AppError
 from app.services import whisper_local
+from app.services.llm.language_support import normalize_supported_language
+from app.services.llm.selection import ModelSelection
 
 _whisper_api_mode: str | None = None
 
 
-def call_whisper_asr(audio_bytes: bytes, filename: str, content_type: str, vad_filter: bool = False) -> str:
+def whisper_lang_kwargs(language: str | None) -> dict[str, str]:
+    """Return optional ``language`` kwarg only when explicitly specified."""
+    return {"language": language} if language else {}
+
+
+def normalize_transcription_language(language: str | SupportedLanguage | None) -> str | None:
+    """Normalize an optional transcription language ('auto'/empty -> None, else SupportedLanguage)."""
+    if language is None:
+        return None
+    if isinstance(language, SupportedLanguage):
+        return language.value
+    cleaned = language.strip().lower()
+    if not cleaned or cleaned == "auto":
+        return None
+    return normalize_supported_language(cleaned).value
+
+
+def _is_unsuitable_hindi_whisper_model(model: str) -> bool:
+    norm = (model or "").strip().lower()
+    if not norm or norm == "tiny" or "distil" in norm or "whisper-tiny" in norm:
+        return True
+    return norm.endswith((".en", "/tiny", "-tiny", "_tiny")) or any(
+        tag in norm for tag in (".en-", ".en_", ".en/")
+    )
+
+
+def validate_whisper_for_language(language: str | SupportedLanguage | None) -> str | None:
+    """Validate transcription language and ensure the configured Whisper engine supports it."""
+    norm_lang = normalize_transcription_language(language)
+    if norm_lang != SupportedLanguage.hi.value:
+        return norm_lang
+
+    if not WHISPER_ENABLED:
+        raise AppError(
+            "Speech transcription service is disabled and unavailable for Hindi (hi).",
+            status_code=503,
+            error_code="HINDI_STT_UNAVAILABLE",
+            detail={"language": "hi"},
+        )
+
+    if WHISPER_LOCAL:
+        if not whisper_local.is_available():
+            raise AppError(
+                f"Local desktop Whisper model '{whisper_local.MODEL_NAME}' for Hindi (hi) "
+                "is unavailable because the bundled model weights are not installed.",
+                status_code=503,
+                error_code="HINDI_STT_UNAVAILABLE",
+                detail={"language": "hi", "model": whisper_local.MODEL_NAME, "local": True},
+            )
+        active_model = whisper_local.MODEL_NAME
+    else:
+        active_model = WHISPER_MODEL
+
+    allowed = ModelSelection.parse(config.WHISPER_HINDI_MODELS)
+    if allowed.wildcard or any(m.lower() == active_model.strip().lower() for m in allowed.names):
+        return norm_lang
+
+    if _is_unsuitable_hindi_whisper_model(active_model):
+        raise AppError(
+            f"Whisper model '{active_model}' is not suitable for Hindi (hi) Devanagari transcription "
+            "(tiny, English-only '.en', and distil models failed or lack Hindi support). "
+            "Configure a multilingual model (for example WHISPER_MODEL=Systran/faster-whisper-small "
+            "or medium), or explicitly override via WHISPER_HINDI_MODELS.",
+            status_code=422,
+            error_code="UNSUPPORTED_LANGUAGE_MODEL",
+            detail={"language": "hi", "model": active_model},
+        )
+
+    return norm_lang
+
+
+def ensure_whisper_for_language(
+    language: str | SupportedLanguage | None,
+    *,
+    available_fn=None,
+    unavailable_code: str = "STT_UNAVAILABLE",
+) -> str | None:
+    """Normalize language, verify Whisper availability, and check Hindi compatibility."""
+    norm_lang = normalize_transcription_language(language)
+    if available_fn is not None and not available_fn():
+        code = "HINDI_STT_UNAVAILABLE" if norm_lang == "hi" else unavailable_code
+        raise AppError(
+            "Whisper transcription service is not available",
+            status_code=503,
+            error_code=code,
+        )
+    return validate_whisper_for_language(norm_lang)
+
+
+def call_whisper_asr(
+    audio_bytes: bytes,
+    filename: str,
+    content_type: str,
+    vad_filter: bool = False,
+    language: str | None = None,
+) -> str:
     """Transcribe audio and return the text.
 
     With WHISPER_LOCAL the audio is transcribed in this process. Otherwise it is posted
@@ -23,14 +123,18 @@ def call_whisper_asr(audio_bytes: bytes, filename: str, content_type: str, vad_f
     """
     global _whisper_api_mode
 
+    norm_lang = validate_whisper_for_language(language)
+
     if WHISPER_LOCAL:
-        return whisper_local.transcribe_bytes(audio_bytes)
+        return whisper_local.transcribe_bytes(audio_bytes, **whisper_lang_kwargs(norm_lang))
 
     # If known to be v1, skip legacy attempt
     if _whisper_api_mode != "v1":
         legacy_url = f"{WHISPER_HOST}/asr"
         legacy_files = {"audio_file": (filename, audio_bytes, content_type)}
         legacy_params = {"task": "transcribe", "output": "json", "encode": "true"}
+        if norm_lang:
+            legacy_params["language"] = norm_lang
 
         try:
             response = requests.post(legacy_url, params=legacy_params, files=legacy_files, timeout=120)
@@ -60,6 +164,8 @@ def call_whisper_asr(audio_bytes: bytes, filename: str, content_type: str, vad_f
     v1_data = {"model": WHISPER_MODEL, "response_format": "json"}
     if vad_filter:
         v1_data["vad_filter"] = "true"
+    if norm_lang:
+        v1_data["language"] = norm_lang
 
     try:
         response = requests.post(v1_url, files=v1_files, data=v1_data, timeout=120)

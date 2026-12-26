@@ -242,6 +242,13 @@ transcribe:
       For stored voice inputs with async transcription, use POST /input/voice.
     tags:
       - forms
+    parameters:
+      - name: language
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Optional ISO 639-1 language code (en, es, ca, hi, or auto)
     requestBody:
       required: true
       content:

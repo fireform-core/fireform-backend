@@ -3,8 +3,10 @@
 # Bundled Ollama is behind a compose profile. COMPOSE includes it, so every
 # standard target runs the full in-Docker stack as before. COMPOSE_NATIVE leaves
 # it out, for an Ollama on the host or a remote server (see fireform-native).
-COMPOSE        = docker compose -f docker/dev/compose.yml --profile bundled-ollama
-COMPOSE_NATIVE = docker compose -f docker/dev/compose.yml
+# --env-file fills the ${} values in compose.yml, such as APP_PORT. The env_file
+# blocks in there don't, they only reach the containers.
+COMPOSE        = docker compose -f docker/dev/compose.yml --env-file docker/.env.dev --profile bundled-ollama
+COMPOSE_NATIVE = docker compose -f docker/dev/compose.yml --env-file docker/.env.dev
 ENV_DEV        = docker/.env.dev
 
 # Read OLLAMA_MODEL from .env.dev at runtime; fall back to default if file absent.
@@ -123,8 +125,8 @@ wait-healthy:
 ready-banner: wait-healthy
 	@echo ""
 	@echo "FireForm is ready!"
-	@echo "   API:      http://localhost:8000"
-	@echo "   API Docs: http://localhost:8000/docs"
+	@echo "   API:      http://localhost:$(APP_PORT)"
+	@echo "   API Docs: http://localhost:$(APP_PORT)/docs"
 	@echo ""
 	@echo "Run 'make logs' to view live logs, 'make down' to stop."
 

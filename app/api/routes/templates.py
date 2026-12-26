@@ -1,14 +1,17 @@
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, Request
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, Response
 from sqlmodel import Session
 
 from app.api.deps import get_db, verify_api_key
 from app.api.schemas.templates import (
+    ImportConflictStrategy,
     MakeFillableRequest,
     MakeFillableResponse,
     TemplateCreate,
+    TemplateExportRequest,
+    TemplateImportResponse,
     TemplateResponse,
     TemplateUpdate,
     TemplateUploadResponse,
@@ -17,6 +20,7 @@ from app.core.config import DEFAULT_TEMPLATE_DIR
 from app.core.errors.base import AppError
 from app.db.repositories import get_template
 from app.services.template import TemplateService
+from app.services.template_bundle import MAX_ARCHIVE_BYTES
 from app.api.middleware.rate_limiter import limiter
 
 router = APIRouter(prefix="/templates", tags=["templates"])
@@ -102,6 +106,62 @@ def make_fillable(req: MakeFillableRequest):
         raise HTTPException(status_code=404, detail="PDF file not found.")
 
     return svc.make_fillable(str(resolved))
+
+
+@router.post("/export")
+@limiter.limit("10/minute")
+def export_templates(
+    request: Request,
+    req: TemplateExportRequest | None = None,
+    db: Session = Depends(get_db),
+):
+    template_ids = req.template_ids if req else None
+    archive_bytes, filename = TemplateService().export_templates_bundle(db, template_ids)
+    return Response(
+        content=archive_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/import", response_model=TemplateImportResponse)
+@limiter.limit("10/minute")
+async def import_templates(
+    request: Request,
+    file: UploadFile = File(...),
+    on_conflict: ImportConflictStrategy = Form(ImportConflictStrategy.rename),
+    directory: str = Form(DEFAULT_TEMPLATE_DIR),
+    db: Session = Depends(get_db),
+):
+    if file.size is not None and file.size > MAX_ARCHIVE_BYTES:
+        raise AppError(
+            f"Template bundle exceeds maximum size of {MAX_ARCHIVE_BYTES // (1024 * 1024)}MB.",
+            status_code=413,
+            error_code="FILE_TOO_LARGE",
+            detail={"max_size_bytes": MAX_ARCHIVE_BYTES, "received_size_bytes": file.size},
+        )
+    content = await file.read()
+    return TemplateService().import_templates_bundle(
+        db,
+        content,
+        on_conflict=on_conflict,
+        directory=directory,
+    )
+
+
+@router.get("/{template_id}/export")
+@limiter.limit("10/minute")
+def export_single_template(
+    request: Request,
+    template_id: int,
+    db: Session = Depends(get_db),
+):
+    archive_bytes, filename = TemplateService().export_templates_bundle(db, [template_id])
+    return Response(
+        content=archive_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.put("/{template_id}", response_model=TemplateResponse)

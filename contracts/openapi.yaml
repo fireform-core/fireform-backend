@@ -78,6 +78,12 @@ paths:
     $ref: "path/templates.yaml#/templates_create"
   /api/v1/templates/make-fillable:
     $ref: "path/templates.yaml#/templates_make_fillable"
+  /api/v1/templates/export:
+    $ref: "path/templates.yaml#/templates_export"
+  /api/v1/templates/import:
+    $ref: "path/templates.yaml#/templates_import"
+  /api/v1/templates/{template_id}/export:
+    $ref: "path/templates.yaml#/template_export_single"
   /api/v1/templates/{template_id}:
     $ref: "path/templates.yaml#/template_by_id"
 

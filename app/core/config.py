@@ -57,6 +57,10 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:1.5b")
 OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "300"))
 OLLAMA_PULL_TIMEOUT = int(os.getenv("OLLAMA_PULL_TIMEOUT", "120"))
 OLLAMA_INSTALLABLE_MODELS = os.getenv("OLLAMA_INSTALLABLE_MODELS", "").strip()
+# Explicit comma-separated model names verified for Hindi (hi) local extraction.
+LLM_HINDI_MODELS = os.getenv("LLM_HINDI_MODELS", "").strip()
+# Optional semicolon-separated per-language local LLM opt-ins (e.g. "zh-Hans=qwen2.5:3b,qwen2.5:7b").
+LLM_LANGUAGE_MODELS = os.getenv("LLM_LANGUAGE_MODELS", "").strip()
 
 # --- LLM providers --------------------------------------------------------
 # Every provider with a non empty <PROVIDER>_MODELS is enabled, so several can
@@ -98,6 +102,10 @@ WHISPER_HOST = os.getenv("WHISPER_HOST", "http://localhost:9000").rstrip("/")
 WHISPER_LOCAL = os.getenv("WHISPER_LOCAL", "true" if FIREFORM_DESKTOP else "false").lower() in ("true", "1", "yes")
 WHISPER_ENABLED = os.getenv("WHISPER_ENABLED", "true").lower() in ("true", "1", "yes")
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "Systran/faster-whisper-tiny")
+# Optional explicit comma-separated Whisper model override for Hindi (hi) ASR.
+WHISPER_HINDI_MODELS = os.getenv("WHISPER_HINDI_MODELS", "").strip()
+# Optional semicolon-separated per-language Whisper model overrides (e.g. "zh-Hans=Systran/faster-whisper-small").
+WHISPER_LANGUAGE_MODELS = os.getenv("WHISPER_LANGUAGE_MODELS", "").strip()
 
 # --- Real-Time Streaming ASR -----------------------------------------------
 FIREFORM_STREAMING_ENABLED = os.getenv("FIREFORM_STREAMING_ENABLED", "true").lower() in ("true", "1", "yes")

@@ -35,6 +35,9 @@ voice:
                 type: string
                 format: date
                 description: Approximate date of the incident to aid extraction
+              language:
+                type: string
+                description: Optional ISO 639-1 / BCP-47 language code (en, es, ca, hi, zh-Hans, or auto; zh-Hans maps to zh at Whisper)
           example:
             station_id: "STA-045"
             responder_badge: "FD-7842"

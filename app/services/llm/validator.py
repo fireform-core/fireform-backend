@@ -8,8 +8,9 @@ import logging
 import time
 from dataclasses import dataclass
 
-from app.api.schemas.enums import LLMProvider
+from app.api.schemas.enums import LLMProvider, SupportedLanguage
 from app.services.llm.errors import LLMError
+from app.services.llm.language_support import check_model_language_support
 from app.services.llm.registry import LLMRegistry
 
 logger = logging.getLogger(__name__)
@@ -51,13 +52,32 @@ class ModelValidator:
                 warnings.append(f"{name} does not offer the default model {default.model}. Fills will fail.")
         return warnings
 
-    def probe(self, provider: LLMProvider | str | None = None, model: str | None = None) -> ModelCheck:
+    def probe(
+        self,
+        provider: LLMProvider | str | None = None,
+        model: str | None = None,
+        language: SupportedLanguage | str | None = None,
+    ) -> ModelCheck:
         """Send one short prompt. Raises only when the pair isn't enabled at all.
 
-        The provider's own list isn't consulted first: the prompt is the stronger
-        test, and its error says what went wrong.
+        When ``language`` is provided, checks language compatibility first so
+        known-unsupported or unverified local models fail fast with an
+        actionable error instead of silently returning misleading results.
         """
         choice = self.registry.resolve(provider, model, verify=False)
+        if language is not None:
+            compatible, reason = check_model_language_support(choice.provider, choice.model, language)
+            if not compatible:
+                logger.warning(
+                    "LLM language check of %s %s for %s failed: UNSUPPORTED_LANGUAGE_MODEL",
+                    choice.provider.value,
+                    choice.model,
+                    getattr(language, "value", language),
+                )
+                return ModelCheck(
+                    choice.provider, choice.model, ok=False, latency_ms=0,
+                    detail=reason, error_code="UNSUPPORTED_LANGUAGE_MODEL",
+                )
         t0 = time.monotonic()
         try:
             self.registry.client(choice.provider).generate_json(PROBE_PROMPT, PROBE_SCHEMA, choice.model)

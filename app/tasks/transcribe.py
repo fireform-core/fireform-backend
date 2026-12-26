@@ -7,9 +7,14 @@ from uuid import UUID
 from app.api.schemas.enums import InputStatus, JobStatus
 from app.core.celery import celery_app
 from app.core.config import AUDIO_CONTENT_TYPES
+from app.core.errors.base import AppError
 from app.db.database import get_session
 from app.db.repositories import get_input, get_job_by_uuid, update_input, update_job
-from app.services.whisper import call_whisper_asr
+from app.services.whisper import (
+    call_whisper_asr,
+    validate_whisper_for_language,
+    whisper_lang_kwargs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,10 +53,17 @@ def _fail_records(
 
 
 @celery_app.task(name="transcribe_audio")
-def transcribe_audio_task(input_id_str: str, audio_path: str, job_id_str: str) -> dict:
+def transcribe_audio_task(
+    input_id_str: str,
+    audio_path: str,
+    job_id_str: str,
+    language: str | None = None,
+) -> dict:
     session = next(get_session())
     input_id = UUID(input_id_str)
     try:
+        norm_lang = validate_whisper_for_language(language)
+
         input_record = get_input(session, input_id)
         job = get_job_by_uuid(session, job_id_str)
 
@@ -68,7 +80,12 @@ def transcribe_audio_task(input_id_str: str, audio_path: str, job_id_str: str) -
         # transcribe
         p = Path(audio_path)
         ext = p.suffix.lstrip(".")
-        text = call_whisper_asr(p.read_bytes(), p.name, AUDIO_CONTENT_TYPES.get(ext, "audio/wav"))
+        text = call_whisper_asr(
+            p.read_bytes(),
+            p.name,
+            AUDIO_CONTENT_TYPES.get(ext, "audio/wav"),
+            **whisper_lang_kwargs(norm_lang),
+        )
 
         # success
         words = text.split()
@@ -87,6 +104,22 @@ def transcribe_audio_task(input_id_str: str, audio_path: str, job_id_str: str) -
         update_job(session, job)
 
         return {"input_id": input_id_str, "job_id": job_id_str}
+
+    except AppError as exc:
+        logger.error(
+            "transcribe_audio_task %s failed for input %s: %s",
+            exc.error_code,
+            input_id_str,
+            exc.message,
+        )
+        _fail_records(
+            session,
+            input_id,
+            job_id_str,
+            exc.error_code or "TRANSCRIPTION_FAILED",
+            exc.message,
+        )
+        raise
 
     except ConnectionError as exc:
         logger.exception("transcribe_audio_task: Whisper unavailable for input %s", input_id_str)

@@ -184,6 +184,12 @@ llm_models:
           type: boolean
           default: false
         description: Skip the cache and ask every provider again
+      - name: language
+        in: query
+        required: false
+        schema:
+          $ref: "../schemas/enums.yaml#/SupportedLanguage"
+        description: Optional target language to annotate compatibility and filter downloadable models
     responses:
       "200":
         description: Enabled providers and their models

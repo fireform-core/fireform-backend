@@ -126,5 +126,7 @@ SupportedLanguage:
     - en
     - es
     - ca
+    - hi
+    - zh-Hans
   default: en
   description: Target language for prompt generation and form filling

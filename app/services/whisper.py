@@ -37,6 +37,11 @@ _WHISPER_POLICIES: dict[SupportedLanguage, WhisperLanguagePolicy] = {
         label="Simplified Chinese (zh-Hans)",
         reject_unsuitable=True,
     ),
+    SupportedLanguage.fr: WhisperLanguagePolicy(
+        whisper_code="fr",
+        label="French (fr)",
+        reject_unsuitable=True,
+    ),
 }
 
 

@@ -55,6 +55,7 @@ PROMPT_ES = get_base_prompt("es")
 PROMPT_CA = get_base_prompt("ca")
 PROMPT_HI = get_base_prompt("hi")
 PROMPT_ZH_HANS = get_base_prompt(SupportedLanguage.zh_hans.value)
+PROMPT_FR = get_base_prompt("fr")
 PROMPT = PROMPT_EN
 
 
@@ -110,6 +111,16 @@ _PREPARER_TEXT = {
         ),
         "name": "姓名",
         "position": "职务/头衔",
+    },
+    "fr": {
+        "rule": (
+            "13. Le bloc <form_preparer> représente la personne qui remplit ce formulaire. Utilisez-le "
+            "uniquement pour les champs de nom et de poste/titre « Prepared by », et seulement lorsque le récit "
+            "n'indique pas qui a préparé le formulaire. Ne placez jamais cette personne dans un tableau, une liste "
+            "de contacts, une affectation ou tout autre champ. Tous les autres champs doivent provenir uniquement du récit."
+        ),
+        "name": "Nom",
+        "position": "Poste/Titre",
     },
 }
 

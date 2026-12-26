@@ -76,11 +76,23 @@ _STOPWORDS = {
         "以及", "因为", "所以", "但是", "如果", "已经", "正在", "没有", "可以", "需要",
         "报告", "表示", "目前", "随后", "因此", "其中", "同时", "通过",
     },
+    "fr": {
+        "le", "la", "les", "un", "une", "des", "du", "de", "au", "aux", "en", "à",
+        "dans", "par", "pour", "avec", "sans", "sur", "sous", "entre", "vers", "chez",
+        "et", "ou", "où", "mais", "donc", "ni", "car", "si", "que", "qui", "quoi",
+        "dont", "ce", "cet", "cette", "ces", "se", "sa", "son", "ses", "leur", "leurs",
+        "mon", "ma", "mes", "nos", "vos", "il", "elle", "ils", "elles", "on", "nous",
+        "vous", "est", "sont", "était", "étaient", "été", "être", "ont", "avait",
+        "avaient", "avoir", "fait", "plus", "très", "tout", "tous", "toute", "toutes",
+        "autre", "autres", "comme", "après", "avant", "pendant", "depuis", "jusqu",
+        "déjà", "aussi", "bien", "ne", "pas", "non", "oui", "aujourd", "hui",
+        "aujourd'hui",
+    },
 }
 
-# Spanish or Catalan stop words that are real words in an English report (a van, ALS, hay).
+# Spanish, Catalan, or French stop words that are real words in an English report (a van, ALS, hay, car).
 # They don't count when guessing the language, so short English notes keep them.
-_ALSO_ENGLISH = {"als", "hay", "per", "son", "van"}
+_ALSO_ENGLISH = {"als", "car", "hay", "per", "son", "van"}
 
 # Devanagari combining marks (vowel signs, nukta, anusvara, visarga, virama) so
 # Python's re engine keeps whole Hindi words intact instead of splitting at matras.

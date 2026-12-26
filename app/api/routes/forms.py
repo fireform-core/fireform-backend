@@ -86,7 +86,7 @@ def transcribe(
     audio: UploadFile = File(...),
     language: str | None = Query(
         default=None,
-        description="Optional language code (en, es, ca, hi, zh-Hans, or auto). zh-Hans maps to zh at Whisper.",
+        description="Optional language code (en, es, ca, hi, zh-Hans, fr, or auto). zh-Hans maps to zh at Whisper.",
     ),
 ):
     """Forward recorded audio to the local Whisper ASR sidecar and return text.

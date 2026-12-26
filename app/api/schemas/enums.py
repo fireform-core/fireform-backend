@@ -137,6 +137,7 @@ class SupportedLanguage(str, Enum):
     ca = "ca"
     hi = "hi"
     zh_hans = "zh-Hans"
+    fr = "fr"
 
     @classmethod
     def _missing_(cls, value: object):

@@ -60,6 +60,15 @@ _LLM_POLICIES: dict[SupportedLanguage, LLMLanguagePolicy] = {
             "(and 3B remains provisional without full multi-form verification)."
         ),
     ),
+    SupportedLanguage.fr: LLMLanguagePolicy(
+        label="French (fr)",
+        strict_schema=True,
+        requires_verified_local=True,
+        audit_note=(
+            "qwen2.5:1.5b and qwen2.5:3b showed Limited accuracy in audit #826 "
+            "(time/page or DD/MM date swaps); llama3.2:3b, qwen2.5:7b, and other local weights remain untested."
+        ),
+    ),
 }
 
 
@@ -170,6 +179,7 @@ def check_model_language_support(
     if policy.requires_verified_local and provider in LOCAL_PROVIDERS:
         allowed = configured_language_models(lang, "LLM_LANGUAGE_MODELS", policy.legacy_env_attr)
         if not allowed.wildcard and not matches_model_spec(model, allowed.names):
+            audit_detail = f"{policy.audit_note} " if policy.audit_note else ""
             opt_in = (
                 f"{policy.legacy_env_attr}={model}"
                 if policy.legacy_env_attr
@@ -178,7 +188,7 @@ def check_model_language_support(
             return (
                 False,
                 f"Local model '{model}' on provider '{provider.value}' is not verified for {policy.label} "
-                f"extraction. Set {opt_in} after validating accuracy, or select a compatible provider.",
+                f"extraction. {audit_detail}Set {opt_in} after validating accuracy, or select a compatible provider.",
             )
 
     return True, None

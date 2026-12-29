@@ -185,6 +185,19 @@ class TestTemplateEndpoints:
         resp = client.get(f"{API_PREFIX}/templates/preview", params={"path": "src/inputs/nonexistent.pdf"})
         assert resp.status_code == 404
 
+    def test_make_fillable_rejects_non_pdf(self, client, tmp_path, monkeypatch):
+        from unittest.mock import Mock
+        monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
+        (tmp_path / "notes.txt").write_text("not a pdf")
+        make_fillable = Mock(return_value={"pdf_path": "notes_template.pdf"})
+        monkeypatch.setattr("app.services.template.TemplateService.make_fillable", make_fillable)
+
+        resp = client.post(f"{API_PREFIX}/templates/make-fillable", json={"pdf_path": "notes.txt"})
+
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Only PDF files can be made fillable."
+        make_fillable.assert_not_called()
+
     def test_directory_traversal_blocked(self, client):
         import io
         pdf = ("file", ("evil.pdf", io.BytesIO(b"%PDF-1.4"), "application/pdf"))

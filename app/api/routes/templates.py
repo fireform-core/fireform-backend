@@ -105,6 +105,9 @@ def make_fillable(req: MakeFillableRequest):
     if not resolved.exists() or not resolved.is_file():
         raise HTTPException(status_code=404, detail="PDF file not found.")
 
+    if resolved.suffix.lower() != ".pdf":
+        raise HTTPException(status_code=400, detail="Only PDF files can be made fillable.")
+
     return svc.make_fillable(str(resolved))
 
 

@@ -257,7 +257,7 @@ templates_make_fillable:
               pdf_path: "data/inputs/ics_209_template.pdf"
               field_count: 48
       "400":
-        description: "`pdf_path` is empty or outside the project"
+        description: "`pdf_path` is empty, outside the project, or not a `.pdf` file"
         content:
           application/json:
             schema:

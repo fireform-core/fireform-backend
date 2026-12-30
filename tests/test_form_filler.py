@@ -276,3 +276,14 @@ def test_every_supported_language_has_a_prompt_and_preparer_text():
         assert language.value in filler._PREPARER_TEXT, language.value
         assert set(filler._PREPARER_TEXT[language.value]) == set(filler._PREPARER_TEXT["en"]), language.value
 
+
+def test_supported_language_contract_matches_enum():
+    import yaml
+    from app.api.schemas.enums import SupportedLanguage
+
+    enums_yaml = Path(__file__).resolve().parents[1] / "contracts" / "schemas" / "enums.yaml"
+    data = yaml.safe_load(enums_yaml.read_text(encoding="utf-8"))
+    contract_languages = data["SupportedLanguage"]["enum"]
+
+    assert sorted(contract_languages) == sorted(language.value for language in SupportedLanguage)
+    assert data["SupportedLanguage"]["default"] == SupportedLanguage.en.value

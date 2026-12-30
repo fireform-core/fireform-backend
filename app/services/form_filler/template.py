@@ -12,8 +12,6 @@ from pypdf import PdfReader
 
 from . import geometry
 
-SIGNATURE_TYPE = 6
-
 TYPE_TO_SCHEMA = {
     0: {"type": "string"},
     1: {"type": "string"},

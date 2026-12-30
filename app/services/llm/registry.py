@@ -223,11 +223,10 @@ class LLMRegistry:
                 raise LLMNotAvailableError(
                     f"{model} cannot be pulled. With OLLAMA_MODELS=*, allowed models are: {', '.join(allowed)}."
                 )
-        else:
-            if not settings.models.allows(model):
-                raise LLMNotAvailableError(
-                    f"{model} is not in OLLAMA_MODELS. Allowed: {', '.join(settings.models.names)}."
-                )
+        elif not settings.models.allows(model):
+            raise LLMNotAvailableError(
+                f"{model} is not in OLLAMA_MODELS. Allowed: {', '.join(settings.models.names)}."
+            )
 
     def _settings_for(self, provider: LLMProvider) -> ProviderSettings:
         try:

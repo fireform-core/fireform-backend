@@ -9,6 +9,7 @@ from app.core.errors.base import AppError
 from app.db.repositories import create_input, create_job, get_input, update_job
 from app.models import Input, Job
 from app.tasks.transcribe import transcribe_audio_task
+from app.services.whisper import whisper_lang_kwargs
 
 
 class InputService:
@@ -40,6 +41,7 @@ class InputService:
         station_id: str | None,
         responder_badge: str | None,
         incident_date_hint: date | None,
+        language: str | None = None,
     ) -> tuple[Input, Job]:
         record = self.build_voice_input(
             original_filename=filename,
@@ -58,7 +60,12 @@ class InputService:
         try:
             job = Job(celery_task_id="", job_type=JobType.transcription, status=JobStatus.queued)
             job = create_job(session, job)
-            result = transcribe_audio_task.delay(str(record.input_id), str(audio_path), job.job_id)
+            result = transcribe_audio_task.delay(
+                str(record.input_id),
+                str(audio_path),
+                job.job_id,
+                **whisper_lang_kwargs(language),
+            )
             job.celery_task_id = result.id
             job = update_job(session, job)
         except Exception:

@@ -368,7 +368,7 @@ class TestFormEndpoints:
         resp = client.post(f"{API_PREFIX}/forms/fill", json={
             "template_id": 1,
             "input_id": str(input_id),
-            "language": "fr",
+            "language": "xx",
         })
         assert resp.status_code == 422
         mock_controller["mock_fill"].assert_not_called()

@@ -35,6 +35,9 @@ voice:
                 type: string
                 format: date
                 description: Approximate date of the incident to aid extraction
+              language:
+                type: string
+                description: Optional ISO 639-1 / BCP-47 language code (en, es, ca, hi, zh-Hans, fr, pt-BR, or auto; zh-Hans maps to zh and pt-BR maps to pt at Whisper)
           example:
             station_id: "STA-045"
             responder_badge: "FD-7842"
@@ -88,6 +91,25 @@ voice:
                   - m4a
                   - ogg
                   - webm
+      "422":
+        description: Unsupported language parameter or validation failure
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+            example:
+              error_code: "UNSUPPORTED_LANGUAGE"
+              message: "Unsupported language 'pt'. Supported languages: en, es, ca, hi, zh-Hans, fr, pt-BR."
+              detail:
+                language: "pt"
+                supported_languages:
+                  - en
+                  - es
+                  - ca
+                  - hi
+                  - zh-Hans
+                  - fr
+                  - pt-BR
       "503":
         description: Whisper transcription service unavailable
         content:

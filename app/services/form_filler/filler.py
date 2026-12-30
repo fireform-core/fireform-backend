@@ -15,6 +15,7 @@ import os
 
 from pypdf import PdfWriter
 
+from app.api.schemas.enums import SupportedLanguage
 from app.models.models import Profile
 from app.services import llm
 
@@ -24,8 +25,22 @@ from .geometry import CHECKBOX, RADIOBUTTON, SIGNATURE, drop_null_parents, on_st
 _PROMPT_DIR = os.path.join(os.path.dirname(__file__), "prompts")
 
 
+def _canonical_language_code(language: object) -> str:
+    if isinstance(language, SupportedLanguage):
+        return language.value
+    if not isinstance(language, str):
+        return "en"
+    raw = language.strip()
+    if not raw:
+        return "en"
+    try:
+        return SupportedLanguage(raw).value
+    except ValueError:
+        return raw.lower()
+
+
 def get_base_prompt(language: str = "en") -> str:
-    lang = language.lower() if language else "en"
+    lang = _canonical_language_code(language)
     prompt_file = os.path.join(_PROMPT_DIR, f"prompt_{lang}.txt")
     if os.path.isfile(prompt_file):
         with open(prompt_file, "r", encoding="utf-8") as f:
@@ -40,6 +55,10 @@ def get_base_prompt(language: str = "en") -> str:
 PROMPT_EN = get_base_prompt("en")
 PROMPT_ES = get_base_prompt("es")
 PROMPT_CA = get_base_prompt("ca")
+PROMPT_HI = get_base_prompt("hi")
+PROMPT_ZH_HANS = get_base_prompt(SupportedLanguage.zh_hans.value)
+PROMPT_FR = get_base_prompt("fr")
+PROMPT_PT_BR = get_base_prompt(SupportedLanguage.pt_br.value)
 PROMPT = PROMPT_EN
 
 
@@ -77,6 +96,45 @@ _PREPARER_TEXT = {
         "name": "Nom",
         "position": "Càrrec/Títol",
     },
+    "hi": {
+        "rule": (
+            "13. <form_preparer> ब्लॉक उस व्यक्ति को दर्शाता है जो यह फ़ॉर्म भर रहा है। इसका उपयोग केवल "
+            "'Prepared by' नाम और पद/शीर्षक फ़ील्ड के लिए करें, और केवल तब जब घटना के विवरण में यह न बताया गया हो "
+            "कि फ़ॉर्म किसने तैयार किया। इस व्यक्ति को कभी भी किसी तालिका, संपर्क सूची, असाइनमेंट या अन्य फ़ील्ड में "
+            "न डालें। अन्य सभी फ़ील्ड केवल घटना के विवरण से ही आने चाहिए।"
+        ),
+        "name": "नाम",
+        "position": "पद/शीर्षक",
+    },
+    "zh-Hans": {
+        "rule": (
+            "13. <form_preparer> 模块表示填写此表格的人员。仅用于填写 'Prepared by' 姓名和职务/头衔字段，"
+            "且仅在事件叙述未说明填表人时使用。切勿将该人员放入任何表格、联系人列表、任务分配或其他字段中。"
+            "所有其他字段仍必须仅来自事件叙述。"
+        ),
+        "name": "姓名",
+        "position": "职务/头衔",
+    },
+    "fr": {
+        "rule": (
+            "13. Le bloc <form_preparer> représente la personne qui remplit ce formulaire. Utilisez-le "
+            "uniquement pour les champs de nom et de poste/titre « Prepared by », et seulement lorsque le récit "
+            "n'indique pas qui a préparé le formulaire. Ne placez jamais cette personne dans un tableau, une liste "
+            "de contacts, une affectation ou tout autre champ. Tous les autres champs doivent provenir uniquement du récit."
+        ),
+        "name": "Nom",
+        "position": "Poste/Titre",
+    },
+    "pt-BR": {
+        "rule": (
+            "13. O bloco <form_preparer> representa a pessoa que está preenchendo este formulário. Use-o apenas "
+            "para os campos de nome e cargo/título de 'Prepared by', e somente quando a narrativa não informar quem "
+            "preparou o formulário. Nunca coloque essa pessoa em nenhuma tabela, lista de contatos, atribuição ou "
+            "outro campo. Todos os demais campos devem vir exclusivamente da narrativa."
+        ),
+        "name": "Nome",
+        "position": "Cargo/Título",
+    },
 }
 
 
@@ -86,7 +144,7 @@ def append_profile_context(prompt: str, profile: Profile = None, language: str =
     if not profile:
         return prompt
 
-    text = _PREPARER_TEXT.get((language or "en").lower(), _PREPARER_TEXT["en"])
+    text = _PREPARER_TEXT.get(_canonical_language_code(language), _PREPARER_TEXT["en"])
     block = (
         "<form_preparer>\n"
         f"{text['name']}: {profile.name}\n"

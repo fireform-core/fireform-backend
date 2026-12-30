@@ -45,9 +45,9 @@ Environment variables defined in `app/core/config.py`:
 ## 3. WebSocket Protocol Specification
 
 ### Connection URL
-`GET /api/v1/ws/transcribe[?language=<iso_code>&translate=<true|false>]`
+`GET /api/v1/ws/transcribe[?language=<locale>&translate=<true|false>]`
 
-- `language` *(optional)*: Spoken language code (e.g., `es`, `fr`, `de`, `en`). If omitted, Whisper auto-detects.
+- `language` *(optional)*: Spoken language code (`en`, `es`, `ca`, `hi`, `zh-Hans`, `fr`, `pt-BR`, or `auto`). If omitted or `auto`, Whisper auto-detects; `zh-Hans` maps to `zh` and `pt-BR` maps to `pt` at Whisper engine boundaries. Unsupported codes fail with error code `UNSUPPORTED_LANGUAGE`.
 - `translate` *(optional, default: `true`)*: Whether to compute live English translations alongside transcription.
 
 ### Client Messages
@@ -84,14 +84,15 @@ All server messages are JSON objects:
 {
   "type": "error",
   "error_code": "WHISPER_UNAVAILABLE",
-  "detail": "Whisper sidecar service is not running or unreachable"
+  "message": "Speech transcription service is unavailable. Ensure the Whisper Docker sidecar or local Whisper service is running."
 }
 ```
 
 Error codes include:
 - `STREAMING_DISABLED`: Live audio streaming is disabled by server policy.
-- `WHISPER_UNAVAILABLE`: Whisper container is down or offline.
-- `WHISPER_ERROR`: Upstream Whisper failure during streaming.
+- `UNSUPPORTED_LANGUAGE`: Unsupported `language` query parameter (closes with code `1008`).
+- `WHISPER_UNAVAILABLE`: Whisper container or local engine is down or offline (closes with code `1011`).
+- `UPSTREAM_CONNECT_FAILED`: Upstream Whisper WebSocket connection failed (closes with code `1011`).
 
 ---
 

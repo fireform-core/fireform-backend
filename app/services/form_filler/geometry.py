@@ -16,7 +16,9 @@ from collections import namedtuple
 
 import pdfplumber
 from pypdf import PdfReader
-from pypdf.generic import DictionaryObject
+from pypdf.generic import DictionaryObject, NameObject, NumberObject, TextStringObject
+from reportlab.lib.utils import simpleSplit
+from reportlab.pdfbase.pdfmetrics import stringWidth
 
 # ------------------------------------------------------------- pypdf widgets
 # Each widget annotation as (field_name, field_type, rect, annotation).
@@ -26,7 +28,8 @@ Widget = namedtuple("Widget", ["field_name", "field_type", "rect", "annotation"]
 # Widget type codes
 UNKNOWN, BUTTON, CHECKBOX, COMBOBOX, LISTBOX, RADIOBUTTON, SIGNATURE, TEXT = range(8)
 
-# /Ff bits (PDF 32000-1, tables 226 and 230)
+# /Ff bits (PDF 32000-1, tables 226, 228 and 230)
+FF_MULTILINE = 1 << 12
 FF_RADIO = 1 << 15
 FF_PUSHBUTTON = 1 << 16
 FF_COMBO = 1 << 17
@@ -110,6 +113,41 @@ def on_state(widget):
     states = ap.get_object().get("/N") if ap is not None else None
     states = states.get_object() if states is not None else {}
     return next((s for s in states if s != "/Off"), "/Yes")
+
+
+def fit_text(widget, text):
+    """Most boxes have a fixed font size, and PDF viewers cut off text that is
+    longer than its box. Give such a box a smaller font."""
+    annotation = widget.annotation
+    appearance = str(_inherited(annotation, "/DA") or "")
+    font = re.search(r"(\d*\.?\d+)\s+Tf", appearance)
+    size = float(font[1]) if font else 0
+    if not size:  # 0 means the viewer picks the size itself
+        return
+
+    x0, y0, x1, y1 = widget.rect
+    width, height = abs(x1 - x0), abs(y1 - y0)
+    style = _inherited(annotation, "/MK")
+    if isinstance(style, DictionaryObject) and style.get("/R", 0) % 180:  # turned text (ics_209)
+        width, height = height, width
+    border = annotation["/BS"].get("/W", 1) if "/BS" in annotation else 1
+    width -= 3 * max(border, 1)  # viewers keep some space next to the text
+
+    flags = int(_inherited(annotation, "/Ff") or 0)
+    multiline = flags & FF_MULTILINE
+    longest = max([stringWidth(word, "Helvetica", size) for word in text.split()] or [0])
+    needed = longest if multiline else stringWidth(text, "Helvetica", size)
+    if needed > width:
+        size = int(size * width / needed * 10) / 10  # rounded down, so it really fits
+        # Too small to read well: use more lines, if there is room and no word gets split
+        if size < 6 and (multiline or size < height / 3 and longest <= width):
+            annotation[NameObject("/Ff")] = NumberObject(flags | FF_MULTILINE)
+            size = 0
+    if multiline and size:  # viewers wrap a bit earlier, and empty lines count too
+        lines = sum(len(simpleSplit(p, "Helvetica", size, width - 3)) or 1 for p in text.split("\n"))
+        if lines * size * 1.2 > height:
+            size = 0
+    annotation[NameObject("/DA")] = TextStringObject(appearance.replace(font[0], f"{size:g} Tf"))
 
 
 # --------------------------------------------------------------- geometry

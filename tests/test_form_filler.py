@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from pypdf import PdfReader
 
 from app.models import Profile
@@ -185,6 +186,47 @@ def test_radio_group_answered_off_stays_unselected(tmp_path):
 
     assert _radio_states(out_path, "Gender") == {"/Male": "/Off", "/Female": "/Off"}
     assert _radio_states(out_path, "ER") == {"/Yes": "/Off", "/No": "/Off"}
+
+
+@pytest.mark.parametrize(
+    "form, field, text, size",
+    [
+        ("206", "Contact NumbersFrequencyRow2_2", "(555) 234-8902 / Ch 1", 10),  # fits
+        ("206", "Contact NumbersFrequencyRow3_2", "(555) 999-4321 / VHF 155.340 MHz", 7.3),
+        ("207", "PositionTitle_9", "Resources Unit Leader", 5.1),  # no room for a second line
+        ("201", "ETARow5", "08/13/2026 10:45", 5.6),  # a second line would split the date
+        ("205", "RX Freq N or WRow1", "154.2800 N", 9.5),  # keeps the frequency in one piece
+        # Too long for that: more lines, and the viewer picks the size (0)
+        ("206", "Ambulance ServiceRow2", "Pine Valley Volunteer Fire & Rescue, Ambulance 12 (backup)", 0),
+        ("206", "Hospital NameRow1", "Whispering Pines Regional Medical Center", 0),
+        ("206", "Contact Numbers FrequencyRow1", "emergency@whispering-pines-hospital.example.org", 0),
+        ("206", "Special Medical Emergency Procedures", "Call the Medical Unit Leader.\n\n" * 5, 0),
+        # The resource names on the ICS 209 are turned by 90 degrees
+        ("209", "Resource 1", "Type 1 Engine", 8),
+        ("209", "Resource 1", "Hazardous Materials Engine", 0),
+    ],
+)
+def test_font_fits_the_box(form, field, text, size):
+    pages = PdfReader(ICS_205A.replace("205a", form)).pages
+    widget = next(w for page in pages for w in geometry.page_widgets(page) if w.field_name == field)
+
+    geometry.fit_text(widget, text)
+
+    assert widget.annotation["/DA"] == f"/Helv {size} Tf 0 g"
+    if size == 0:
+        assert widget.annotation["/Ff"] & geometry.FF_MULTILINE
+
+
+def test_long_text_is_saved_in_full_with_a_smaller_font(tmp_path):
+    out_path = tmp_path / "filled.pdf"
+    values = {"Contact NumbersFrequencyRow3_2": "(555) 999-4321 / VHF 155.340 MHz"}
+
+    filler.write_pdf(ICS_205A.replace("205a", "206"), values, str(out_path))
+
+    widgets = geometry.page_widgets(PdfReader(str(out_path)).pages[0])
+    box = next(w.annotation for w in widgets if w.field_name in values)
+    assert box["/V"] == "(555) 999-4321 / VHF 155.340 MHz"
+    assert box["/DA"] == "/Helv 7.3 Tf 0 g"
 
 
 def test_get_base_prompt_languages():

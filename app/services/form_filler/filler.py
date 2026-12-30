@@ -19,7 +19,16 @@ from app.models.models import Profile
 from app.services import llm
 
 from . import template
-from .geometry import CHECKBOX, RADIOBUTTON, SIGNATURE, drop_null_parents, on_state, page_widgets
+from .geometry import (
+    CHECKBOX,
+    RADIOBUTTON,
+    SIGNATURE,
+    TEXT,
+    drop_null_parents,
+    fit_text,
+    on_state,
+    page_widgets,
+)
 
 _PROMPT_DIR = os.path.join(os.path.dirname(__file__), "prompts")
 
@@ -183,6 +192,8 @@ def write_pdf(pdf_path, values, out_path):
                 # The buttons of a group share its name, so all of them get the
                 # chosen option's state and pypdf turns on the one that has it
                 value = f"/{value}" if value and value != "Off" else "/Off"
+            elif widget.field_type == TEXT and value:
+                fit_text(widget, str(value))
             page_values[widget.field_name] = "" if value is None else str(value)
         if page_values:
             new_doc.update_page_form_field_values(page, page_values)

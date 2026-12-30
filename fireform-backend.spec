@@ -12,6 +12,7 @@ datas = [
     ("alembic", "alembic"),
     ("data/inputs/file_template_manual.pdf", "data/inputs"),
     ("app/services/form_filler/prompt.txt", "app/services/form_filler"),
+    ("app/services/form_filler/prompts", "app/services/form_filler/prompts"),
 ]
 
 hiddenimports = [

@@ -69,6 +69,12 @@ class HealthStatus(BaseModel):
     components: HealthComponents | None = None
 
 
+class SystemInfo(BaseModel):
+    service: Literal["fireform"] = "fireform"
+    api_version: str
+    version: str
+
+
 class LLMModelChoice(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

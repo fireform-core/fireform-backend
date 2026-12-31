@@ -1,5 +1,6 @@
 # Layer 7 System Endpoints
 # GET /api/v1/health
+# GET /api/v1/system/info
 # GET /api/v1/schema/incident
 # GET /api/v1/schema/incident/versions
 # GET /api/v1/system/llm/models
@@ -109,6 +110,28 @@ health:
                   status: "unhealthy"
                   provider: "ollama"
                   detail: "Connection refused"
+
+system_info:
+  get:
+    operationId: getSystemInfo
+    summary: Identify this FireForm server
+    description: |
+      Returns the static service identifier, the API major version derived from
+      API_PREFIX, and the application version (APP_VERSION). Always returns 200
+      without authentication and without calling the database, LLM, or Whisper.
+    tags:
+      - system
+    responses:
+      "200":
+        description: FireForm server identity
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/system.yaml#/SystemInfo"
+            example:
+              service: "fireform"
+              api_version: "v1"
+              version: "1.1.3"
 
 schema_incident:
   get:

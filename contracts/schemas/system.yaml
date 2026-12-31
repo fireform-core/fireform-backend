@@ -1,5 +1,25 @@
 # System & health check schemas
 
+SystemInfo:
+  type: object
+  additionalProperties: false
+  required:
+    - service
+    - api_version
+    - version
+  properties:
+    service:
+      type: string
+      enum:
+        - fireform
+      description: Static service identifier confirming this is a FireForm server
+    api_version:
+      type: string
+      description: API major version spoken by this server (derived from API_PREFIX)
+    version:
+      type: string
+      description: FireForm application version (APP_VERSION)
+
 HealthStatus:
   type: object
   required:

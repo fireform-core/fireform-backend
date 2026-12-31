@@ -90,6 +90,8 @@ def preview_template_pdf(path: str = Query(..., description="Project-relative PD
         media_type="application/pdf",
         filename=resolved_path.name,
         content_disposition_type="inline",
+        # A new PDF can get the name of a deleted one, so the browser has to ask every time
+        headers={"Cache-Control": "no-cache"},
     )
 
 

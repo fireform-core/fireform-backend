@@ -114,6 +114,15 @@ class TestUploadSurvivesRestart:
         assert preview.status_code == 200
         assert preview.content == PDF_BYTES
 
+    def test_preview_is_not_reused_without_asking(self, client, desktop_layout):
+        """Otherwise the app can show a deleted PDF when a new one has the same name."""
+        _, data = desktop_layout
+        (data / "inputs").mkdir()
+        (data / "inputs" / "form.pdf").write_bytes(PDF_BYTES)
+
+        preview = client.get(f"{API_PREFIX}/templates/preview", params={"path": "data/inputs/form.pdf"})
+        assert preview.headers["cache-control"] == "no-cache"
+
     def test_rows_stored_as_data_relative_paths_resolve_to_the_data_dir(self, client, desktop_layout):
         """Rows written by 1.1.2 hold "data/inputs/<name>.pdf"."""
         _, data = desktop_layout

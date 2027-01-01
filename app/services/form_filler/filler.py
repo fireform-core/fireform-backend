@@ -16,6 +16,7 @@ import os
 from pypdf import PdfWriter
 
 from app.api.schemas.enums import SupportedLanguage
+from app.core.errors.base import AppError
 from app.models.models import Profile
 from app.services import llm
 
@@ -173,6 +174,14 @@ def fill(
     and the flat {widget name: value} dict used to fill the PDF.
     """
     schema, tables, groups = template.create_template(pdf_path)
+    if not schema["properties"]:
+        # A scan or a flat export: the unchanged PDF would be saved as filled
+        raise AppError(
+            "This PDF has no form fields, so there is nothing to fill in. "
+            "Upload a fillable PDF or run AI Schema on it first.",
+            status_code=422,
+            error_code="TEMPLATE_HAS_NO_FIELDS",
+        )
     strip_empty_descriptions(schema["properties"])
 
     prompt = build_prompt(narrative, schema, description, profile, language=language)

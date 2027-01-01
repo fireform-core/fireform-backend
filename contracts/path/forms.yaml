@@ -71,8 +71,9 @@ fill:
                 status: "transcribing"
       "422":
         description: Neither input_id nor input_text was sent (VALIDATION_ERROR),
-          or the provider or model is not one GET /system/llm/models lists
-          (LLM_NOT_AVAILABLE)
+          the provider or model is not one GET /system/llm/models lists
+          (LLM_NOT_AVAILABLE), or the template's PDF has no form fields
+          (TEMPLATE_HAS_NO_FIELDS)
         content:
           application/json:
             schema:

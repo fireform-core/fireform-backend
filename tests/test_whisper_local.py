@@ -139,3 +139,54 @@ def test_local_stream_returns_a_final_transcript(monkeypatch):
                 break
     assert data["text"] == "kitchen fire at oak street"
     assert data["input_id"]
+
+
+def test_whisper_engine_language_covers_all_supported_languages():
+    from app.api.schemas.enums import SupportedLanguage
+    from app.core.errors.base import AppError
+
+    for lang in SupportedLanguage:
+        mapped = whisper.whisper_engine_language(lang)
+        assert isinstance(mapped, str) and mapped, lang.value
+
+    assert whisper.whisper_engine_language("zh-Hans") == "zh"
+    assert whisper.whisper_engine_language("zh-hans") == "zh"
+    assert whisper.whisper_engine_language("pt-BR") == "pt"
+    assert whisper.whisper_engine_language("pt-br") == "pt"
+    assert whisper.whisper_engine_language("auto") is None
+    assert whisper.whisper_engine_language("") is None
+    assert whisper.whisper_engine_language(None) is None
+
+    for bad_lang in ("zh", "zh-Hant", "pt", "pt-PT", "xx"):
+        with pytest.raises(AppError) as exc_info:
+            whisper.whisper_engine_language(bad_lang)
+        assert exc_info.value.status_code == 422
+        assert exc_info.value.error_code == "UNSUPPORTED_LANGUAGE"
+
+
+def test_local_mode_forwards_mapped_language(monkeypatch):
+    captured = {}
+
+    def fake_transcribe(audio, **kwargs):
+        captured["kwargs"] = kwargs
+        return "测试"
+
+    monkeypatch.setattr(whisper, "WHISPER_LOCAL", True)
+    monkeypatch.setattr(whisper_local, "transcribe_bytes", fake_transcribe)
+
+    assert whisper.call_whisper_asr(b"audio", "memo.wav", "audio/wav", language="zh-Hans") == "测试"
+    assert captured["kwargs"] == {"language": "zh"}
+
+
+def test_local_stream_forwards_language_to_segments(monkeypatch):
+    seen_languages = []
+
+    def fake(samples, **kwargs):
+        seen_languages.append(kwargs.get("language"))
+        return [(len(samples) / RATE, "ok")]
+
+    monkeypatch.setattr(whisper_local, "_segments", fake)
+    t = whisper_local.StreamingTranscriber(language="pt")
+    t.feed(_pcm(1))
+    assert t.transcribe() == "ok"
+    assert seen_languages == ["pt"]

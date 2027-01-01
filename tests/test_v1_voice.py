@@ -133,6 +133,22 @@ class TestSubmitVoiceInput:
             resp = client.post(VOICE_URL, data={})
         assert resp.status_code == 422
 
+    def test_201_normalizes_and_forwards_language(self, client):
+        resp, mock_task = self._post(client, fields={"language": "zh-hans"})
+        assert resp.status_code == 201
+        assert mock_task.delay.call_args.kwargs == {"language": "zh-Hans"}
+
+    def test_201_auto_language_omits_kwarg(self, client):
+        resp, mock_task = self._post(client, fields={"language": "auto"})
+        assert resp.status_code == 201
+        assert mock_task.delay.call_args.kwargs == {}
+
+    def test_422_unsupported_language_rejected(self, client):
+        resp, mock_task = self._post(client, fields={"language": "pt"})
+        assert resp.status_code == 422
+        assert resp.json()["error_code"] == "UNSUPPORTED_LANGUAGE"
+        mock_task.delay.assert_not_called()
+
 
 # ---------------------------------------------------------------------------
 # transcribe_audio_task — unit tests (no broker, direct call, mocked Whisper)
@@ -266,6 +282,43 @@ class TestTranscribeAudioTask:
         assert "transcribing" in observed_statuses
         assert "ready" in observed_statuses
         assert observed_statuses.index("transcribing") < observed_statuses.index("ready")
+
+    def test_language_forwarded_to_whisper(self, db, test_engine):
+        inp, job = _seed_input_and_job(db)
+
+        def _gen():
+            with Session(test_engine) as s:
+                yield s
+
+        with patch("app.tasks.transcribe.get_session", side_effect=_gen), \
+             patch("app.tasks.transcribe.call_whisper_asr", return_value="Olá") as mock_whisper, \
+             patch.object(Path, "read_bytes", return_value=b"fake"):
+            transcribe_audio_task(str(inp.input_id), "/data/audio/test.wav", job.job_id, language="pt-br")
+
+        assert mock_whisper.call_args.kwargs == {"language": "pt-BR"}
+
+    def test_unsupported_language_fails_task_record(self, db, test_engine):
+        import pytest
+        from app.core.errors.base import AppError
+
+        inp, job = _seed_input_and_job(db)
+
+        def _gen():
+            with Session(test_engine) as s:
+                yield s
+
+        with patch("app.tasks.transcribe.get_session", side_effect=_gen), \
+             patch("app.tasks.transcribe.call_whisper_asr") as mock_whisper:
+            with pytest.raises(AppError) as exc_info:
+                transcribe_audio_task(str(inp.input_id), "/data/audio/test.wav", job.job_id, language="pt")
+
+        assert exc_info.value.error_code == "UNSUPPORTED_LANGUAGE"
+        mock_whisper.assert_not_called()
+        db.refresh(inp)
+        db.refresh(job)
+        assert inp.status == InputStatus.failed
+        assert job.status == "failed"
+        assert job.error["error_code"] == "UNSUPPORTED_LANGUAGE"
 
 
 # ---------------------------------------------------------------------------

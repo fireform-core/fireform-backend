@@ -147,3 +147,56 @@ def test_speech_after_a_pause(client, monkeypatch, stream, whisper_fails, expect
     sent = post.call_args.kwargs
     assert b"".join(chunks) in sent["files"]["file"][1]
     assert sent["data"]["vad_filter"] == "true"
+
+
+@pytest.mark.parametrize(
+    "query_lang, expected_upstream_lang, expected_asr_kwargs",
+    [
+        ("zh-hans", "zh", {"language": "zh-Hans"}),
+        ("pt-BR", "pt", {"language": "pt-BR"}),
+        ("auto", None, {}),
+    ],
+)
+def test_streaming_maps_and_forwards_language(
+    client, monkeypatch, query_lang, expected_upstream_lang, expected_asr_kwargs
+):
+    from urllib.parse import parse_qs, urlsplit
+
+    monkeypatch.setattr("app.api.routes.streaming.FIREFORM_STREAMING_ENABLED", True)
+    monkeypatch.setattr("app.api.routes.streaming.WHISPER_ENABLED", True)
+    monkeypatch.setattr("app.api.routes.streaming.check_whisper_available", lambda: True)
+
+    mock_upstream = AsyncMock()
+
+    async def mock_aiter(self):
+        if False:
+            yield ""
+
+    mock_upstream.__aiter__ = mock_aiter
+    mock_upstream.send = AsyncMock()
+    mock_upstream.close = AsyncMock()
+
+    with patch("websockets.connect", AsyncMock(return_value=mock_upstream)) as mock_connect, \
+         patch("app.api.routes.streaming.call_whisper_asr", return_value="ok") as mock_asr:
+        with client.websocket_connect(f"/api/v1/ws/transcribe?translate=false&language={query_lang}") as ws:
+            ws.send_bytes(b"\x00\x00" * 160)
+            ws.send_text(json.dumps({"action": "stop"}))
+            final = ws.receive_json()
+
+    assert final["type"] == "final"
+    upstream_url = mock_connect.call_args.args[0]
+    upstream_lang = parse_qs(urlsplit(upstream_url).query).get("language", [None])[0]
+    assert upstream_lang == expected_upstream_lang
+    assert mock_asr.call_args.kwargs.get("language") == expected_asr_kwargs.get("language")
+
+
+def test_streaming_rejects_unsupported_language(client, monkeypatch):
+    monkeypatch.setattr("app.api.routes.streaming.FIREFORM_STREAMING_ENABLED", True)
+    monkeypatch.setattr("app.api.routes.streaming.WHISPER_ENABLED", True)
+    monkeypatch.setattr("app.api.routes.streaming.check_whisper_available", lambda: True)
+
+    with client.websocket_connect("/api/v1/ws/transcribe?language=zh") as ws:
+        data = ws.receive_json()
+
+    assert data["type"] == "error"
+    assert data["error_code"] == "UNSUPPORTED_LANGUAGE"

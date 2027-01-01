@@ -169,6 +169,15 @@ text:
           application/json:
             schema:
               $ref: "../schemas/common.yaml#/ErrorResponse"
+      "404":
+        description: Referenced profile not found
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+            example:
+              error_code: "PROFILE_NOT_FOUND"
+              message: "Profile with ID 550e8400-e29b-41d4-a716-446655440099 not found"
       "413":
         description: Narrative exceeds 50,000 character limit
         content:

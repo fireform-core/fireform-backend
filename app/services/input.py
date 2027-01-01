@@ -103,6 +103,7 @@ class InputService:
         station_id: str | None = None,
         responder_badge: str | None = None,
         incident_date_hint: date | None = None,
+        profile_id: UUID | None = None,
     ) -> Input:
         words = narrative.split()
         if len(words) < 10:
@@ -117,6 +118,7 @@ class InputService:
             station_id=station_id,
             responder_badge=responder_badge,
             incident_date_hint=incident_date_hint,
+            profile_id=profile_id,
             created_at=now,
             updated_at=now,
         )

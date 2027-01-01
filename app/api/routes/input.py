@@ -18,7 +18,7 @@ from app.core.config import (
     INPUT_POLL_INTERVAL_SECONDS,
 )
 from app.core.errors.base import AppError
-from app.db.repositories import create_input
+from app.db.repositories import create_input, get_profile
 from app.db.repositories import get_input as repo_get_input
 from app.services.input import InputService
 from app.services.whisper import check_whisper_available, normalize_transcription_language
@@ -104,6 +104,13 @@ def submit_text_input(body: TextInputRequest, db: Session = Depends(get_db)):
             detail={"max_characters": 50_000, "received_characters": len(body.narrative)},
         )
 
+    if body.profile_id is not None and get_profile(db, body.profile_id) is None:
+        raise AppError(
+            f"Profile with ID {body.profile_id} not found",
+            status_code=404,
+            error_code="PROFILE_NOT_FOUND",
+        )
+
     svc = InputService()
     try:
         record = svc.build_text_input(
@@ -111,6 +118,7 @@ def submit_text_input(body: TextInputRequest, db: Session = Depends(get_db)):
             station_id=body.station_id,
             responder_badge=body.responder_badge,
             incident_date_hint=body.incident_date_hint,
+            profile_id=body.profile_id,
         )
     except ValueError as exc:
         raise RequestValidationError(
@@ -153,6 +161,7 @@ def get_input(input_id: UUID, db: Session = Depends(get_db)):
     )
     return InputRecordResponse(
         input_id=record.input_id,
+        profile_id=record.profile_id,
         input_type=record.input_type,
         status=record.status,
         transcript=record.transcript,

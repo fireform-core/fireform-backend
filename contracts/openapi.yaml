@@ -90,6 +90,8 @@ paths:
   # ── Layer 7: System ────────────────────────────────────────────
   /api/v1/health:
     $ref: "path/system.yaml#/health"
+  /api/v1/system/info:
+    $ref: "path/system.yaml#/system_info"
   /api/v1/schema/incident:
     $ref: "path/system.yaml#/schema_incident"
   /api/v1/schema/incident/versions:

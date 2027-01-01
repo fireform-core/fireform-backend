@@ -18,6 +18,10 @@ jobs:
             artifact_name: api-backend-linux
             binary_src: dist/api-backend
             binary_dest: dist/api-backend-linux
+          - os: ubuntu-24.04-arm
+            artifact_name: api-backend-linux-arm64
+            binary_src: dist/api-backend
+            binary_dest: dist/api-backend-linux-arm64
           - os: windows-latest
             artifact_name: api-backend-windows.exe
             binary_src: dist/api-backend.exe

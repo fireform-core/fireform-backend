@@ -1,16 +1,20 @@
-"""Tests for GET /api/v1/health, /schema/incident, /schema/incident/versions.
+"""Tests for GET /api/v1/health, /system/info, /schema/incident, /schema/incident/versions.
 
 External dependencies (Ollama, Whisper, disk, DB) are mocked at the requests
 boundary. conftest pins the LLM to Ollama, so the Ollama fakes below apply. The health check uses engine.connect() directly (not the get_db
 dependency) so we mock system_mod.engine explicitly in every test.
 """
 
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 import requests as requests_lib
+import yaml
 
 import app.api.routes.system as system_mod
+from app.core.config import API_PREFIX, APP_VERSION
+from app.services import llm as llm_mod
 
 # ---------------------------------------------------------------------------
 # Low-level helpers
@@ -300,6 +304,116 @@ class TestHealthEndpoint:
         """Sanity: adding v1_router must not break the existing /api/v1/templates endpoint."""
         resp = client.get("/api/v1/templates")
         assert resp.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# System info endpoint
+# ---------------------------------------------------------------------------
+
+class TestSystemInfoEndpoint:
+
+    def test_returns_200_with_exact_body(self, client):
+        expected_api_version = API_PREFIX.rstrip("/").rsplit("/", 1)[-1]
+
+        resp = client.get("/api/v1/system/info")
+
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "service": "fireform",
+            "api_version": expected_api_version,
+            "version": APP_VERSION,
+        }
+
+    def test_api_version_derived_from_prefix(self, client, monkeypatch):
+        monkeypatch.setattr(system_mod, "API_PREFIX", "/api/v2")
+        assert client.get("/api/v1/system/info").json()["api_version"] == "v2"
+
+        monkeypatch.setattr(system_mod, "API_PREFIX", "/api/v3/")
+        assert client.get("/api/v1/system/info").json()["api_version"] == "v3"
+
+    def test_response_matches_contract_schema(self, client):
+        schema_path = Path(__file__).resolve().parents[1] / "contracts" / "schemas" / "system.yaml"
+        schema = yaml.safe_load(schema_path.read_text(encoding="utf-8"))["SystemInfo"]
+
+        resp = client.get("/api/v1/system/info")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert schema.get("additionalProperties") is False
+        assert set(body.keys()) == set(schema["required"])
+        assert all(isinstance(v, str) for v in body.values())
+        assert body["service"] in schema["properties"]["service"]["enum"]
+
+    def test_never_touches_dependencies(self, client, monkeypatch):
+        engine_mock = MagicMock()
+        engine_mock.connect.side_effect = AssertionError("DB engine must not be called")
+        db_engine_mock = MagicMock()
+        db_engine_mock.connect.side_effect = AssertionError("DB engine must not be called")
+        llm_mock = MagicMock(side_effect=AssertionError("LLM registry must not be called"))
+        http_mock = MagicMock(side_effect=AssertionError("HTTP/Whisper probe must not be called"))
+        whisper_mock = MagicMock(side_effect=AssertionError("Local Whisper must not be called"))
+        disk_mock = MagicMock(side_effect=AssertionError("Storage check must not be called"))
+
+        monkeypatch.setattr(system_mod, "engine", engine_mock)
+        monkeypatch.setattr("app.db.database.engine", db_engine_mock)
+        monkeypatch.setattr("app.services.llm.get_registry", llm_mock)
+        monkeypatch.setattr("app.api.routes.system.requests.get", http_mock)
+        monkeypatch.setattr("app.services.whisper_local.is_available", whisper_mock)
+        monkeypatch.setattr("app.api.routes.system.shutil.disk_usage", disk_mock)
+
+        resp = client.get("/api/v1/system/info")
+
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "service": "fireform",
+            "api_version": API_PREFIX.rstrip("/").rsplit("/", 1)[-1],
+            "version": APP_VERSION,
+        }
+        assert not engine_mock.connect.called
+        assert not db_engine_mock.connect.called
+        assert not llm_mock.called
+        assert not http_mock.called
+        assert not whisper_mock.called
+        assert not disk_mock.called
+
+    def test_returns_200_when_dependencies_are_down(self, client, monkeypatch):
+        monkeypatch.setattr(system_mod, "engine", _mock_engine_down())
+        monkeypatch.setattr(
+            "app.services.llm.get_registry",
+            MagicMock(side_effect=llm_mod.LLMConfigError("LLM down")),
+        )
+        monkeypatch.setattr(
+            "app.api.routes.system.requests.get",
+            MagicMock(side_effect=requests_lib.exceptions.ConnectionError("Whisper down")),
+        )
+        monkeypatch.setattr(
+            "app.services.whisper_local.is_available",
+            MagicMock(return_value=False),
+        )
+        monkeypatch.setattr(system_mod, "shutil", _mock_shutil(raise_oserror=True))
+
+        resp = client.get("/api/v1/system/info")
+
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "service": "fireform",
+            "api_version": API_PREFIX.rstrip("/").rsplit("/", 1)[-1],
+            "version": APP_VERSION,
+        }
+
+    def test_no_auth_required_when_api_key_is_set(self, client, monkeypatch):
+        monkeypatch.setattr("app.api.deps.FIREFORM_API_KEY", "secret-test-key")
+
+        info_resp = client.get("/api/v1/system/info")
+        assert info_resp.status_code == 200
+        assert info_resp.json() == {
+            "service": "fireform",
+            "api_version": API_PREFIX.rstrip("/").rsplit("/", 1)[-1],
+            "version": APP_VERSION,
+        }
+
+        protected_resp = client.delete("/api/v1/templates/1")
+        assert protected_resp.status_code == 401
 
 
 # ---------------------------------------------------------------------------

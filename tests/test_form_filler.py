@@ -78,6 +78,21 @@ def test_fill_maps_rows_back_to_widgets_and_writes_pdf(tmp_path):
     assert fields["Name AlphabetizedRow3"].get("/V", "") == ""
 
 
+def test_accented_text_keeps_the_font_of_the_form(tmp_path):
+    out_path = tmp_path / "filled.pdf"
+
+    filler.write_pdf(ICS_205A, {"1 Incident Name_9": "Peña fire, unit 12"}, str(out_path))
+
+    box = next(
+        widget.annotation
+        for page in PdfReader(str(out_path)).pages
+        for widget in geometry.page_widgets(page)
+        if widget.field_name == "1 Incident Name_9"
+    )
+    # pypdf used to swap the font because of the ñ, and Chrome then showed the 12 as ¹²
+    assert box["/DA"].startswith("/Helv ")
+
+
 def test_fill_without_model_lets_the_llm_pick_its_default():
     with patch.object(filler, "call_model", return_value="{}") as call:
         filler.fill(ICS_205A, "Narrative text.", description=TEMPLATE_DESCRIPTION)

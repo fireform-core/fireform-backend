@@ -26,7 +26,7 @@ FireForm is a centralized "report once, file everywhere" system.
 The result is hours of time saved per shift, per firefighter.
 
 ### ✨ Key Features
-- **Desktop App:** Download the native desktop app for macOS, Windows, or Linux from [Releases](https://github.com/fireform-core/FireForm/releases).
+- **Desktop App:** Download the native desktop app for macOS, Windows, or Linux from the [fireform-frontend Releases](https://github.com/fireform-core/fireform-frontend/releases).
 - **Agnostic:** Works with any department's existing fillable PDF forms.
 - **AI-Powered:** Uses open-source, locally-run LLMs (via Ollama) to extract data from natural language. No data ever needs to leave the local machine.
 - **Single Point of Entry:** Eliminates redundant data entry entirely.
@@ -53,10 +53,12 @@ FireForm is available as a native desktop application for **macOS**, **Windows**
 
 ### Download
 
-Grab the latest installer from the [Releases](https://github.com/fireform-core/FireForm/releases) page:
+Grab the latest installer from the [fireform-frontend Releases](https://github.com/fireform-core/fireform-frontend/releases) page:
 - **macOS:** `.dmg`
 - **Windows:** `.exe` (NSIS installer)
-- **Linux:** `.AppImage`
+- **Linux:** `.AppImage` (x86_64)
+
+> **Note:** This backend repository's releases contain the `api-backend-*` component binaries used by the desktop installer. They are not the desktop installer itself.
 
 ### Run from Source
 

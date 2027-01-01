@@ -143,7 +143,7 @@ FireForm provides API endpoints and an automated purge mechanism to manage store
 ### Deleting individual records
 
 ```bash
-# Delete a single form submission (removes DB record + output PDF)
+# Delete a single form submission
 curl -X DELETE http://localhost:8000/api/v1/forms/{submission_id} \
   -H "X-API-Key: your-key"
 
@@ -151,6 +151,8 @@ curl -X DELETE http://localhost:8000/api/v1/forms/{submission_id} \
 curl -X DELETE http://localhost:8000/api/v1/templates/{template_id} \
   -H "X-API-Key: your-key"
 ```
+
+Deleting a submission removes every copy of the incident: the record and its PDF, the narrative and recording it came from (unless another submission still uses them), the text kept by finished jobs, and its entry in saved reports. Reports keep their totals. The original of a dictation that was edited before filling is only removed once it is old enough to be purged, unless its `input_id` was sent with the text. If a file can't be deleted, for example because the PDF is open, the submission is kept and the API answers `409`.
 
 ### Bulk purge
 
@@ -160,9 +162,27 @@ curl -X POST "http://localhost:8000/api/v1/forms/purge?days=30" \
   -H "X-API-Key: your-key"
 ```
 
+This also removes recordings and narratives of that age that were never used in a form. Add `&dry_run=true` to only count what would be deleted.
+
+### Deleting your own submissions
+
+The endpoints above work on everything stored. These only reach submissions of the current profile, and ones saved without a profile:
+
+```bash
+# Delete one of your submissions (403 if it belongs to another profile)
+curl -X DELETE http://localhost:8000/api/v1/forms/submissions/{submission_id} \
+  -H "X-API-Key: your-key"
+
+# Delete your submissions older than 30 days, or all of them with all=true
+curl -X POST "http://localhost:8000/api/v1/forms/submissions/purge?days=30" \
+  -H "X-API-Key: your-key"
+```
+
+A profile is not a login. It prevents mistakes between people sharing an installation, but anyone who can reach the API can switch profile.
+
 ### Automated retention
 
-Set `RETENTION_PERIOD_DAYS` in `docker/.env.dev` (default: `30`). Celery Beat will automatically run a purge job every night at 03:00 UTC:
+Set `RETENTION_PERIOD_DAYS` in `docker/.env.dev` (default: `30`). Once the scheduler is started, it runs a purge job every night at 03:00 UTC:
 
 ```env
 RETENTION_PERIOD_DAYS=30

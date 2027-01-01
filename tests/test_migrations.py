@@ -149,7 +149,7 @@ def test_formsubmission_columns(alembic_cfg, alembic_engine):
     inspector = inspect(alembic_engine)
     columns = {c["name"] for c in inspector.get_columns("formsubmission")}
     assert columns == {
-        "id", "template_id", "input_id", "input_text", "output_pdf_path", "created_at"
+        "id", "template_id", "input_id", "profile_id", "input_text", "output_pdf_path", "created_at"
     }
 
 
@@ -158,9 +158,10 @@ def test_formsubmission_fk(alembic_cfg, alembic_engine):
 
     inspector = inspect(alembic_engine)
     fks = {fk["referred_table"]: fk for fk in inspector.get_foreign_keys("formsubmission")}
-    assert len(fks) == 2
+    assert len(fks) == 3
     assert fks["template"]["referred_columns"] == ["id"]
     assert fks["inputs"]["referred_columns"] == ["input_id"]
+    assert fks["profiles"]["referred_columns"] == ["profile_id"]
 
 
 def test_job_columns(alembic_cfg, alembic_engine):
@@ -408,6 +409,29 @@ def test_downgrade_004(alembic_cfg, alembic_engine):
     job_columns = {c["name"] for c in inspect(alembic_engine).get_columns("job")}
     assert "provider" not in job_columns
     assert "model" in job_columns
+
+
+def test_008_keeps_existing_submissions(alembic_cfg, alembic_engine):
+    """Submissions saved before they had an owner survive the upgrade and the downgrade."""
+    command.upgrade(alembic_cfg, "007")
+    with alembic_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO template (id, name, fields, pdf_path, created_at, description)"
+            " VALUES (1, 'T', '{}', 't.pdf', '2026-01-01', '')"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO formsubmission (id, template_id, input_text, output_pdf_path, created_at)"
+            " VALUES (7, 1, 'Fire', 'out.pdf', '2026-01-01')"
+        )
+
+    command.upgrade(alembic_cfg, "008")
+    with alembic_engine.connect() as conn:
+        row = conn.exec_driver_sql("SELECT id, input_text, profile_id FROM formsubmission").one()
+    assert tuple(row) == (7, "Fire", None)
+
+    command.downgrade(alembic_cfg, "007")
+    with alembic_engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT id FROM formsubmission").scalar_one() == 7
 
 
 def test_alembic_check_no_pending_migrations(alembic_cfg):

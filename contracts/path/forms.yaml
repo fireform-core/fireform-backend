@@ -361,6 +361,7 @@ submissions:
                 input_text: "Structure fire on Main Street, two engines on scene."
                 output_pdf_path: "data/inputs/ics_209_20261030_101500_3f9a1c7e_filled.pdf"
                 created_at: "2026-10-30T10:15:00"
+                can_delete: true
 
 submissions_analytics:
   get:
@@ -407,11 +408,15 @@ submissions_analytics:
 purge:
   post:
     operationId: purgeSubmissions
-    summary: Delete submissions older than a retention window
+    summary: Delete all submissions older than a retention window
     description: |
-      Deletes every submission created before now minus `days` (defaults to
-      the configured retention period), together with its output PDF.
-
+      For whoever runs FireForm: covers every profile's submissions created
+      before now minus `days`, and inputs of that age that were never used.
+      Every copy of the narrative goes too: the output PDF, the input and its
+      recording (unless another submission still uses them), the text of
+      finished jobs, and its entry in saved reports, which keep their totals.
+      A submission whose file can't be deleted is kept and counted in
+      `failed_count`, so the next purge tries again.
       Requires the API key when `FIREFORM_API_KEY` is set.
     tags:
       - forms
@@ -427,28 +432,29 @@ purge:
           type: integer
           minimum: 1
           maximum: 3650
+      - name: dry_run
+        in: query
+        required: false
+        description: Only count what would be deleted, for a confirmation message. Nothing is changed.
+        schema:
+          type: boolean
+          default: false
     responses:
       "200":
-        description: Old submissions deleted
+        description: Submissions deleted, or counted if dry_run is set
         content:
           application/json:
             schema:
-              type: object
-              required:
-                - status
-                - purged_count
-                - retention_days_used
-              properties:
-                status:
-                  type: string
-                purged_count:
-                  type: integer
-                retention_days_used:
-                  type: integer
+              $ref: "../schemas/form-record.yaml#/PurgeResult"
             example:
               status: "success"
-              purged_count: 4
+              dry_run: false
               retention_days_used: 30
+              purged_count: 4
+              recordings_deleted: 2
+              reports_updated: 1
+              failed_count: 0
+              in_progress_count: 0
       "401":
         description: Missing or wrong API key
         content:
@@ -465,11 +471,85 @@ purge:
             schema:
               $ref: "../schemas/common.yaml#/ErrorResponse"
 
+own_submissions_purge:
+  post:
+    operationId: purgeOwnSubmissions
+    summary: Delete the current profile's submissions
+    description: |
+      Like `POST /forms/purge`, but never touches another profile's submissions
+      or its unused inputs. Ones saved without a profile are included.
+      Send either `days` or `all=true`. Templates and profiles are kept.
+      Requires the API key when `FIREFORM_API_KEY` is set.
+    tags:
+      - forms
+    security:
+      - ApiKeyHeader: []
+      - BearerAuth: []
+    parameters:
+      - name: days
+        in: query
+        required: false
+        description: Delete submissions older than this many days.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 3650
+      - name: all
+        in: query
+        required: false
+        description: Delete all of them, whatever their age.
+        schema:
+          type: boolean
+          default: false
+      - name: dry_run
+        in: query
+        required: false
+        description: Only count what would be deleted, for a confirmation message. Nothing is changed.
+        schema:
+          type: boolean
+          default: false
+    responses:
+      "200":
+        description: Submissions deleted, or counted if dry_run is set
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/form-record.yaml#/PurgeResult"
+            example:
+              status: "success"
+              dry_run: false
+              retention_days_used: null
+              purged_count: 12
+              recordings_deleted: 2
+              reports_updated: 1
+              failed_count: 0
+              in_progress_count: 0
+      "401":
+        description: Missing or wrong API key
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+            example:
+              error_code: "UNAUTHORIZED"
+              message: "Unauthorized"
+      "422":
+        description: Neither or both of days and all were sent, or days is outside 1-3650
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+
 submission_by_id:
   delete:
     operationId: deleteSubmission
-    summary: Delete one submission and its output PDF
-    description: Requires the API key when `FIREFORM_API_KEY` is set.
+    summary: Delete one submission and every copy of its narrative
+    description: |
+      For whoever runs FireForm: works on any profile's submission.
+      Every copy of the narrative goes too: the output PDF, the input and its
+      recording (unless another submission still uses them), the text of
+      finished jobs, and its entry in saved reports, which keep their totals.
+      Requires the API key when `FIREFORM_API_KEY` is set.
     tags:
       - forms
     security:
@@ -509,3 +589,78 @@ submission_by_id:
             example:
               error_code: "SUBMISSION_NOT_FOUND"
               message: "Submission not found"
+      "409":
+        description: A file could not be deleted, for example because it is open. The submission is kept.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+            example:
+              error_code: "FILE_DELETE_FAILED"
+              message: "A file could not be deleted. Close it if it is open in another program, then try again."
+
+own_submission_by_id:
+  delete:
+    operationId: deleteOwnSubmission
+    summary: Delete one of the current profile's submissions
+    description: |
+      Like `DELETE /forms/{submission_id}`, but refuses a submission that
+      belongs to another profile.
+      Requires the API key when `FIREFORM_API_KEY` is set.
+    tags:
+      - forms
+    security:
+      - ApiKeyHeader: []
+      - BearerAuth: []
+    parameters:
+      - name: submission_id
+        in: path
+        required: true
+        schema:
+          type: integer
+    responses:
+      "200":
+        description: Submission deleted
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/StatusMessage"
+            example:
+              status: "success"
+              message: "Submission and associated output file deleted"
+      "401":
+        description: Missing or wrong API key
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+            example:
+              error_code: "UNAUTHORIZED"
+              message: "Unauthorized"
+      "403":
+        description: The submission belongs to another profile
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+            example:
+              error_code: "SUBMISSION_NOT_OWNED"
+              message: "This submission belongs to another profile"
+      "404":
+        description: Submission not found
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+            example:
+              error_code: "SUBMISSION_NOT_FOUND"
+              message: "Submission not found"
+      "409":
+        description: A file could not be deleted, for example because it is open. The submission is kept.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+            example:
+              error_code: "FILE_DELETE_FAILED"
+              message: "A file could not be deleted. Close it if it is open in another program, then try again."

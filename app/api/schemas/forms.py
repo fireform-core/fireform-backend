@@ -78,3 +78,14 @@ class AsyncFormFillResponse(BaseModel):
     # Present only on a partial failure (HTTP 207): lists the job IDs that were
     # successfully queued before the broker became unreachable.
     error: str | None = None
+
+
+class PurgeResponse(BaseModel):
+    status: str  # "partial" when something could not be deleted
+    dry_run: bool
+    retention_days_used: int | None  # None when everything was purged
+    purged_count: int
+    recordings_deleted: int
+    reports_updated: int
+    failed_count: int
+    in_progress_count: int

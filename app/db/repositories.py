@@ -1,8 +1,10 @@
 from datetime import date, datetime, timezone
 from uuid import UUID
 
+from sqlalchemy import delete, or_, update
 from sqlmodel import Session, select
 
+from app.api.schemas.enums import JobStatus
 from app.models import FormSubmission, Input, Job, Report, Template
 from app.models.models import Profile
 
@@ -58,9 +60,46 @@ def get_submissions_with_template(session: Session) -> list[tuple[FormSubmission
     return list(session.exec(statement).all())
 
 
-def get_submissions_before(session: Session, cutoff: datetime) -> list[FormSubmission]:
-    statement = select(FormSubmission).where(FormSubmission.created_at < cutoff)
+def _owned_by(column, profile: Profile | None):
+    """Rows of this profile, and rows saved before they had an owner."""
+    if profile is None:
+        return column.is_(None)
+    return or_(column.is_(None), column == profile.profile_id)
+
+
+def get_submissions_to_purge(
+    session: Session, cutoff: datetime | None, owner: Profile | None, own_only: bool
+) -> list:
+    """Plain rows, not objects, so they stay readable after a commit or rollback."""
+    statement = select(
+        FormSubmission.id,
+        FormSubmission.input_id,
+        FormSubmission.profile_id,
+        FormSubmission.input_text,
+        FormSubmission.output_pdf_path,
+    ).order_by(FormSubmission.id)
+    if cutoff is not None:
+        statement = statement.where(FormSubmission.created_at < cutoff)
+    if own_only:
+        statement = statement.where(_owned_by(FormSubmission.profile_id, owner))
     return list(session.exec(statement))
+
+
+def get_submission_links(session: Session) -> list:
+    """The id, input and PDF of every submission."""
+    return list(session.exec(select(FormSubmission.id, FormSubmission.input_id, FormSubmission.output_pdf_path)))
+
+
+def is_pdf_of_another_templates_submission(session: Session, template: Template) -> bool:
+    statement = select(FormSubmission.id).where(
+        FormSubmission.output_pdf_path == template.pdf_path, FormSubmission.template_id != template.id
+    )
+    return session.exec(statement).first() is not None
+
+
+def delete_submission_row(session: Session, submission_id: int) -> bool:
+    """False if it was already gone. The caller commits."""
+    return session.exec(delete(FormSubmission).where(FormSubmission.id == submission_id)).rowcount > 0
 
 
 # Jobs
@@ -92,11 +131,6 @@ def update_job(session: Session, job: Job) -> Job:
     return job
 
 
-def delete_template(session: Session, template: Template) -> None:
-    session.delete(template)
-    session.commit()
-
-
 def get_submissions_by_template(session: Session, template_id: int) -> list[FormSubmission]:
     statement = select(FormSubmission).where(FormSubmission.template_id == template_id)
     return list(session.exec(statement))
@@ -111,13 +145,22 @@ def get_form_submission(session: Session, submission_id: int) -> FormSubmission 
     return session.get(FormSubmission, submission_id)
 
 
-def delete_form_submission(session: Session, submission: FormSubmission) -> None:
-    session.delete(submission)
-    session.commit()
+def clear_finished_job_narratives(session: Session, abandoned_before: datetime) -> None:
+    """A job only needs its narrative until it ends, or until its worker is gone. The caller commits."""
+    finished = Job.status.in_([JobStatus.completed, JobStatus.failed])
+    session.exec(
+        update(Job)
+        .where(Job.input_text.is_not(None), or_(finished, Job.updated_at < abandoned_before))
+        .values(input_text=None)
+        .execution_options(synchronize_session=False)
+    )
 
 
 # Inputs
 def create_input(session: Session, input_obj: Input) -> Input:
+    if input_obj.profile_id is None:
+        profile = get_current_profile(session)
+        input_obj.profile_id = profile.profile_id if profile else None
     session.add(input_obj)
     session.commit()
     session.refresh(input_obj)
@@ -126,6 +169,36 @@ def create_input(session: Session, input_obj: Input) -> Input:
 
 def get_input(session: Session, input_id: UUID) -> Input | None:
     return session.get(Input, input_id)
+
+
+def input_exists(session: Session, input_id: UUID) -> bool:
+    """Ask the database, not the session, which may still hold a deleted row."""
+    return session.exec(select(Input.input_id).where(Input.input_id == input_id)).first() is not None
+
+
+def get_unused_inputs(
+    session: Session,
+    cutoff: datetime | None = None,
+    owner: Profile | None = None,
+    own_only: bool = False,
+) -> list:
+    """Plain rows of the inputs no submission points to."""
+    used = select(FormSubmission.input_id).where(FormSubmission.input_id.is_not(None))
+    statement = (
+        select(Input.input_id, Input.profile_id, Input.status, Input.transcript, Input.updated_at)
+        .where(Input.input_id.not_in(used))
+        .order_by(Input.created_at)
+    )
+    if cutoff is not None:
+        statement = statement.where(Input.created_at < cutoff)
+    if own_only:
+        statement = statement.where(_owned_by(Input.profile_id, owner))
+    return list(session.exec(statement))
+
+
+def delete_input_row(session: Session, input_id: UUID) -> None:
+    """The caller commits."""
+    session.exec(delete(Input).where(Input.input_id == input_id))
 
 
 def update_input(session: Session, input_obj: Input) -> Input:
@@ -145,6 +218,10 @@ def create_report(session: Session, report: Report) -> Report:
 
 def get_report(session: Session, report_id: UUID) -> Report | None:
     return session.get(Report, report_id)
+
+
+def list_reports(session: Session) -> list[Report]:
+    return list(session.exec(select(Report)))
 
 
 def update_report(session: Session, report: Report) -> Report:

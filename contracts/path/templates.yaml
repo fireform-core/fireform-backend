@@ -368,6 +368,15 @@ template_by_id:
               $ref: "../schemas/common.yaml#/HTTPErrorDetail"
             example:
               detail: "Template not found"
+      "409":
+        description: A submission's file could not be deleted, for example because it is open. The template is kept.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+            example:
+              error_code: "FILE_DELETE_FAILED"
+              message: "A file could not be deleted. Close it if it is open in another program, then try again."
 
 templates_export:
   post:

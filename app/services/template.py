@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -21,13 +22,14 @@ from app.core.errors.base import AppError
 from app.core.pdf_utils import _count_pdf_widgets, _extract_pdf_fields
 from app.db.repositories import (
     create_template,
-    delete_template,
     get_jobs_by_template,
     get_submissions_by_template,
+    is_pdf_of_another_templates_submission,
     list_templates as repo_list_templates,
     update_template,
 )
 from app.models import Template
+from app.services import deletion
 from app.services.commonforms_compat import patch_commonforms_detector
 from app.services.form_filler.template import create_template as extract_pdf_template
 from app.services.template_bundle import (
@@ -35,6 +37,8 @@ from app.services.template_bundle import (
     parse_template_bundle,
     slugify_filename,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class TemplateService:
@@ -202,41 +206,35 @@ class TemplateService:
 
 
     def delete_template(self, session: Session, template: Template) -> None:
-        # Batched like the original route: only session.delete() per row here,
-        # single commit at the end (via the delete_template repo call) so the
-        # cascade stays atomic instead of partially committing on failure.
-        submissions = get_submissions_by_template(session, template.id)
-        for sub in submissions:
-            if sub.output_pdf_path:
-                try:
-                    resolved_out = paths._resolve_project_file(sub.output_pdf_path)
-                    if resolved_out.exists() and resolved_out.is_file():
-                        resolved_out.unlink()
-                except Exception:
-                    pass
-            session.delete(sub)
-
-        jobs = get_jobs_by_template(session, template.id)
-        for job in jobs:
-            session.delete(job)
-
+        # Before the row is gone, find out whether its PDF can go too
+        unused_pdf: Path | None = None
         if template.pdf_path:
             try:
                 resolved_pdf = paths._resolve_project_file(template.pdf_path)
-                if (
-                    resolved_pdf.exists()
-                    and resolved_pdf.is_file()
-                    and not self._pdf_still_needed(session, template, resolved_pdf)
-                ):
-                    resolved_pdf.unlink()
+                if not self._pdf_still_needed(session, template, resolved_pdf):
+                    unused_pdf = resolved_pdf
             except Exception:
                 pass
 
-        delete_template(session, template)
+        # One transaction, so the rows are deleted together or not at all
+        deletion.delete_submissions(
+            session,
+            get_submissions_by_template(session, template.id),
+            also_delete=[*get_jobs_by_template(session, template.id), template],
+        )
+
+        if unused_pdf:
+            try:
+                unused_pdf.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not delete the template PDF %s", unused_pdf)
 
     def _pdf_still_needed(self, session: Session, template: Template, resolved_pdf: Path) -> bool:
         # The seed PDF ships with the repo, and other templates may point at the same file.
         if resolved_pdf == paths._resolve_project_file(SEED_TEMPLATE_PDF_PATH):
+            return True
+        # A template can be made from a filled PDF, which its submission still needs
+        if is_pdf_of_another_templates_submission(session, template):
             return True
         for other in repo_list_templates(session):
             if other.id == template.id or not other.pdf_path:

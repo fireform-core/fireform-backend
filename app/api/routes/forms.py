@@ -1,4 +1,5 @@
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, UploadFile, Query, Request
 from sqlmodel import Session
@@ -8,14 +9,14 @@ from app.api.schemas.forms import (
     FormFill,
     FormFillResponse,
     ModelsResponse,
+    PurgeResponse,
     TranscriptionResponse,
 )
-from app.core import paths
 from app.core.config import AUDIO_CONTENT_TYPES, RETENTION_PERIOD_DAYS
 from app.services import llm
 from app.services.whisper import call_whisper_asr, normalize_transcription_language, whisper_lang_kwargs
 from app.core.errors.base import AppError
-from app.db.repositories import get_template, get_form_submission, delete_form_submission
+from app.db.repositories import get_template
 from app.services.form import FormService
 from app.api.middleware.rate_limiter import limiter
 
@@ -126,32 +127,55 @@ def transcribe(
     return TranscriptionResponse(text=text)
 
 
+# DELETE /forms/{id} and POST /forms/purge work on every submission and are meant for
+# whoever runs FireForm. The /forms/submissions versions only reach the current
+# profile's submissions and are the ones the app uses.
 @router.delete("/{submission_id}", dependencies=[Depends(verify_api_key)])
 def delete_submission_endpoint(submission_id: int, db: Session = Depends(get_db)):
-    sub = get_form_submission(db, submission_id)
-    if not sub:
-        raise AppError("Submission not found", status_code=404, error_code="SUBMISSION_NOT_FOUND")
-
-    if sub.output_pdf_path:
-        try:
-            resolved_out = paths._resolve_project_file(sub.output_pdf_path)
-            if resolved_out.exists() and resolved_out.is_file():
-                resolved_out.unlink()
-        except Exception:
-            pass
-
-    delete_form_submission(db, sub)
+    FormService().delete_submission(db, submission_id)
     return {"status": "success", "message": "Submission and associated output file deleted"}
 
 
-@router.post("/purge", dependencies=[Depends(verify_api_key)])
-def purge_submissions_endpoint(
-    days: int | None = Query(default=None, ge=1, le=3650, description="Retention window in days (must be >= 1)"),
+@router.delete("/submissions/{submission_id}", dependencies=[Depends(verify_api_key)])
+def delete_own_submission_endpoint(submission_id: int, db: Session = Depends(get_db)):
+    FormService().delete_submission(db, submission_id, own_only=True)
+    return {"status": "success", "message": "Submission and associated output file deleted"}
+
+
+Days = Annotated[int | None, Query(ge=1, le=3650, description="Delete what is older than this many days")]
+DryRun = Annotated[bool, Query(description="Only count what would be deleted")]
+
+
+def _purge(db: Session, days: int | None, dry_run: bool, own_only: bool = False) -> PurgeResponse:
+    result = FormService().purge_submissions(db, days, own_only=own_only, dry_run=dry_run)
+    return PurgeResponse(
+        status="partial" if result.failed else "success",
+        dry_run=dry_run,
+        retention_days_used=days,
+        purged_count=result.submissions,
+        recordings_deleted=result.recordings,
+        reports_updated=result.reports,
+        failed_count=result.failed,
+        in_progress_count=result.in_progress,
+    )
+
+
+@router.post("/purge", response_model=PurgeResponse, dependencies=[Depends(verify_api_key)])
+def purge_submissions_endpoint(days: Days = None, dry_run: DryRun = False, db: Session = Depends(get_db)):
+    return _purge(db, days if days is not None else RETENTION_PERIOD_DAYS, dry_run)
+
+
+@router.post("/submissions/purge", response_model=PurgeResponse, dependencies=[Depends(verify_api_key)])
+def purge_own_submissions_endpoint(
+    days: Days = None,
+    delete_all: Annotated[bool, Query(alias="all", description="Delete all of them, whatever their age")] = False,
+    dry_run: DryRun = False,
     db: Session = Depends(get_db),
 ):
-    retention_days = days if days is not None else RETENTION_PERIOD_DAYS
-    purged_count = FormService().purge_submissions(db, retention_days)
-    return {"status": "success", "purged_count": purged_count, "retention_days_used": retention_days}
+    # Leaving out days must never mean everything, so that has to be asked for
+    if delete_all == (days is not None):
+        raise AppError("Send either days or all=true", status_code=422, error_code="VALIDATION_ERROR")
+    return _purge(db, days, dry_run, own_only=True)
 
 
 @router.get("/submissions")

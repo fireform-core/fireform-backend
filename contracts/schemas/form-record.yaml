@@ -184,6 +184,9 @@ Submission:
       type: string
       format: date-time
       nullable: true
+    can_delete:
+      type: boolean
+      description: Whether it belongs to the current profile, or was saved without one
 
 SubmissionAnalytics:
   type: object
@@ -248,3 +251,40 @@ SubmissionAnalytics:
             type: string
           count:
             type: integer
+
+PurgeResult:
+  type: object
+  required:
+    - status
+    - dry_run
+    - retention_days_used
+    - purged_count
+    - recordings_deleted
+    - reports_updated
+    - failed_count
+    - in_progress_count
+  properties:
+    status:
+      type: string
+      enum: [success, partial]
+      description: partial when something could not be deleted
+    dry_run:
+      type: boolean
+    retention_days_used:
+      type: integer
+      nullable: true
+      description: null when everything was purged
+    purged_count:
+      type: integer
+      description: Submissions deleted
+    recordings_deleted:
+      type: integer
+    reports_updated:
+      type: integer
+      description: Saved reports whose copy of a deleted narrative was removed
+    failed_count:
+      type: integer
+      description: Items kept because a file could not be deleted
+    in_progress_count:
+      type: integer
+      description: Recordings kept because they are still being transcribed

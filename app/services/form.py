@@ -12,15 +12,16 @@ from app.core.config import DATA_DIR, FIREFORM_DESKTOP
 from app.core.errors.base import AppError
 from app.db.repositories import (
     create_form,
-    delete_form_submission,
+    create_input,
     get_current_profile,
+    get_form_submission,
     get_submissions,
-    get_submissions_before,
     get_submissions_with_template,
+    input_exists,
 )
 from app.models import FormSubmission, Template
 from app.models.models import Profile
-from app.services import llm
+from app.services import deletion, llm
 from app.services.form_filler import filler
 from app.services.input import InputService
 from app.services.pdf_signer import sign_pdf_if_configured
@@ -185,10 +186,7 @@ class FormService:
                     character_count=len(input_text),
                     word_count=len(input_text.split()),
                 )
-                session.add(input_record)
-                session.commit()
-                session.refresh(input_record)
-                input_id = input_record.input_id
+                input_id = create_input(session, input_record).input_id
         else:
             raise AppError("Either input_id or input_text is required", status_code=422, error_code="VALIDATION_ERROR")
         profile = get_current_profile(session) if include_profile_context else None
@@ -264,9 +262,14 @@ class FormService:
 
         relative_out = paths.make_storable_path(out_target)
 
+        # Filling takes a while, and the input can be deleted in the meantime
+        if input_id is not None and not input_exists(session, input_id):
+            input_id = None
+        owner = get_current_profile(session)
         submission = FormSubmission(
             template_id=template.id,
             input_id=input_id,
+            profile_id=owner.profile_id if owner else None,
             input_text=transcript,
             output_pdf_path=relative_out,
         )
@@ -278,6 +281,7 @@ class FormService:
 
     def list_submissions(self, session: Session) -> list[dict]:
         results = get_submissions(session)
+        profile = get_current_profile(session)
         return [
             {
                 "id": sub.id,
@@ -286,6 +290,7 @@ class FormService:
                 "input_text": sub.input_text,
                 "output_pdf_path": sub.output_pdf_path,
                 "created_at": sub.created_at.isoformat() if sub.created_at else None,
+                "can_delete": deletion.is_own(sub, profile),
             }
             for sub, name in results
         ]
@@ -334,20 +339,32 @@ class FormService:
             "common_terms": common_terms,
         }
 
-    def purge_submissions(self, session: Session, retention_days: int) -> int:
-        cutoff_date = datetime.now(timezone.utc) - timedelta(days=retention_days)
-        submissions = get_submissions_before(session, cutoff_date)
+    def delete_submission(self, session: Session, submission_id: int, own_only: bool = False) -> None:
+        """Delete a submission and every copy of its narrative.
 
-        purged_count = 0
-        for sub in submissions:
-            if sub.output_pdf_path:
-                try:
-                    resolved_out = paths._resolve_project_file(sub.output_pdf_path)
-                    if resolved_out.exists() and resolved_out.is_file():
-                        resolved_out.unlink()
-                except Exception:
-                    pass
-            delete_form_submission(session, sub)
-            purged_count += 1
+        ``own_only`` refuses submissions that belong to another profile.
+        """
+        submission = get_form_submission(session, submission_id)
+        if not submission:
+            raise AppError("Submission not found", status_code=404, error_code="SUBMISSION_NOT_FOUND")
+        if own_only and not deletion.is_own(submission, get_current_profile(session)):
+            raise AppError(
+                "This submission belongs to another profile",
+                status_code=403,
+                error_code="SUBMISSION_NOT_OWNED",
+            )
+        deletion.delete_submissions(session, [submission])
 
-        return purged_count
+    def purge_submissions(
+        self,
+        session: Session,
+        retention_days: int | None,
+        own_only: bool = False,
+        dry_run: bool = False,
+    ) -> deletion.PurgeResult:
+        """Delete submissions older than ``retention_days``, or all of them if it is None."""
+        cutoff = None
+        if retention_days is not None:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+        owner = get_current_profile(session) if own_only else None
+        return deletion.purge(session, cutoff, owner=owner, own_only=own_only, dry_run=dry_run)

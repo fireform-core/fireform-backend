@@ -4,6 +4,12 @@ Uses the shared in-memory SQLite engine from conftest.py.  No Ollama or
 Whisper involvement — text input is fully synchronous.
 """
 
+from uuid import UUID
+
+from sqlmodel import select
+
+from app.models import Input, Profile
+
 
 TEXT_URL = "/api/v1/input/text"
 INPUT_URL = "/api/v1/input"
@@ -53,6 +59,40 @@ class TestSubmitTextInput:
         assert body["station_id"] == "STA-045"
         assert body["responder_badge"] == "FD-7842"
         assert body["incident_date_hint"] == "2024-07-10"
+        assert body["profile_id"] is None
+
+    def test_201_profile_id_persisted_and_returned_via_get(self, client, db):
+        profile = Profile(name="Jane Doe", profession="Firefighter", role="Captain")
+        db.add(profile)
+        db.commit()
+        db.refresh(profile)
+
+        resp = client.post(TEXT_URL, json={
+            "narrative": VALID_NARRATIVE,
+            "profile_id": str(profile.profile_id),
+        })
+        assert resp.status_code == 201
+        input_id = resp.json()["input_id"]
+
+        stored = db.get(Input, UUID(input_id))
+        assert stored is not None
+        assert stored.profile_id == profile.profile_id
+
+        get_resp = client.get(f"{INPUT_URL}/{input_id}")
+        assert get_resp.status_code == 200
+        assert get_resp.json()["profile_id"] == str(profile.profile_id)
+
+    def test_404_unknown_profile_id_returns_error_and_creates_no_input(self, client, db):
+        missing_profile_id = "00000000-0000-0000-0000-000000000099"
+        resp = client.post(TEXT_URL, json={
+            "narrative": VALID_NARRATIVE,
+            "profile_id": missing_profile_id,
+        })
+        assert resp.status_code == 404
+        body = resp.json()
+        assert body["error_code"] == "PROFILE_NOT_FOUND"
+        assert missing_profile_id in body["message"]
+        assert db.exec(select(Input)).all() == []
 
     def test_narrative_stored_in_transcript_field(self, client):
         resp = client.post(TEXT_URL, json={"narrative": VALID_NARRATIVE})

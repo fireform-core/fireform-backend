@@ -20,6 +20,11 @@ TextInputRequest:
       type: string
       format: date
       description: Approximate date of the incident
+    profile_id:
+      type: string
+      format: uuid
+      nullable: true
+      description: ID of the user profile filling the form
 
 VoiceInputResponse:
   type: object
@@ -88,6 +93,11 @@ InputRecord:
     input_id:
       type: string
       format: uuid
+    profile_id:
+      type: string
+      format: uuid
+      nullable: true
+      description: ID of the user profile associated with this input
     input_type:
       type: string
       enum:

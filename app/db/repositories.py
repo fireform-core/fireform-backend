@@ -34,6 +34,10 @@ def get_current_profile(session: Session) -> Profile | None:
     return session.exec(select(Profile).order_by(Profile.updated_at.desc())).first()
 
 
+def get_profile(session: Session, profile_id: UUID) -> Profile | None:
+    return session.get(Profile, profile_id)
+
+
 # Forms
 def create_form(session: Session, form: FormSubmission) -> FormSubmission:
     session.add(form)

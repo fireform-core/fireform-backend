@@ -4,15 +4,18 @@ ModelValidator, and the endpoints on top of them.
 The registry tests use FakeLLM, so nothing goes over the network.
 """
 
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import requests
+from fastapi.testclient import TestClient
 from sqlmodel import select
 
 from app.api.schemas.enums import InputStatus, InputType
 from app.core.config import API_PREFIX
+from app.main import app
 from app.models import Input, LLMManualModel, LLMProviderCredential, LLMRuntimeConfig
 from app.services.llm import (
     LLM,
@@ -488,6 +491,21 @@ class TestModelValidator:
         assert ModelValidator(registry).check_config() == [
             "Could not check the gemini models. Could not reach gemini",
         ]
+
+    def test_start_does_not_wait_for_the_check(self, monkeypatch):
+        answer, logged = threading.Event(), threading.Event()
+
+        def slow_check(self):
+            answer.wait(5)
+            return ["gemini is down"]
+
+        monkeypatch.setattr(ModelValidator, "check_config", slow_check)
+        monkeypatch.setattr("app.core.lifespan.init_db", lambda: None)
+        monkeypatch.setattr("app.core.lifespan.logger.warning", lambda *args: logged.set())
+        with TestClient(app):
+            assert not logged.is_set()
+            answer.set()
+            assert logged.wait(5)
 
     def test_probe_ok(self, registry, gemini):
         check = ModelValidator(registry).probe("gemini", "g1")

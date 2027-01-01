@@ -3,7 +3,6 @@
 from app.api.schemas.enums import LLMProvider
 from app.services.llm.base import LLM
 from app.services.llm.ollama import OllamaLLM
-from app.services.llm.openai_compatible import OpenAICompatibleLLM
 from app.services.llm.settings import ProviderSettings
 
 
@@ -16,6 +15,9 @@ def create_llm(settings: ProviderSettings) -> LLM:
             timeout=settings.timeout,
             pull_timeout=settings.pull_timeout,
         )
+    # The openai package is slow to load, so leave it out when only Ollama is used
+    from app.services.llm.openai_compatible import OpenAICompatibleLLM
+
     return OpenAICompatibleLLM(
         provider=settings.provider,
         base_url=settings.base_url,

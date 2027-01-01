@@ -1,5 +1,6 @@
+from datetime import datetime, timezone
+
 import openmeteo_requests
-import pandas as pd
 import requests_cache
 from retry_requests import retry
 
@@ -18,9 +19,6 @@ ALL_HOURLY_FIELDS = [
 ]
 
 class WeatherAPI:
-    def __init__(self):
-        pass
-
     def get_weather(self, latitude: float, longitude: float, start_date: str, end_date: str, hourly_fields: list[str] | None = None):
         """
         Get weather data for a given latitude and longitude.
@@ -57,20 +55,11 @@ class WeatherAPI:
 
         hourly = response.Hourly()
 
-        hourly_data: dict = {
-            "date": pd.date_range(
-                start=pd.to_datetime(hourly.Time(), unit="s", utc=True),
-                end=pd.to_datetime(hourly.TimeEnd(), unit="s", utc=True),
-                freq=pd.Timedelta(seconds=hourly.Interval()),
-                inclusive="left",
-            )
-        }
+        times = range(hourly.Time(), hourly.TimeEnd(), hourly.Interval())
+        hourly_data: dict = {"date": [datetime.fromtimestamp(t, timezone.utc).isoformat() for t in times]}
 
         for i, field in enumerate(requested):
             hourly_data[field] = hourly.Variables(i).ValuesAsNumpy().tolist()
-
-        # Convert pandas Timestamp objects to ISO strings for JSON serialization
-        hourly_data["date"] = [d.isoformat() for d in hourly_data["date"]]
 
         return {
             "latitude": response.Latitude(),

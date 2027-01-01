@@ -130,9 +130,6 @@ class Rect:
     def height(self):
         return self.y1 - self.y0
 
-    def get_area(self):
-        return self.width * self.height
-
     def __iter__(self):
         return iter((self.x0, self.y0, self.x1, self.y1))
 

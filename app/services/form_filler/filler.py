@@ -55,10 +55,6 @@ def get_base_prompt(language: str = "en") -> str:
 PROMPT_EN = get_base_prompt("en")
 PROMPT_ES = get_base_prompt("es")
 PROMPT_CA = get_base_prompt("ca")
-PROMPT_HI = get_base_prompt("hi")
-PROMPT_ZH_HANS = get_base_prompt(SupportedLanguage.zh_hans.value)
-PROMPT_FR = get_base_prompt("fr")
-PROMPT_PT_BR = get_base_prompt(SupportedLanguage.pt_br.value)
 PROMPT = PROMPT_EN
 
 

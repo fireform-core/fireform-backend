@@ -71,10 +71,6 @@ def create_job(session: Session, job: Job) -> Job:
     return job
 
 
-def get_job(session: Session, job_id: int) -> Job | None:
-    return session.get(Job, job_id)
-
-
 def get_job_by_uuid(session: Session, job_uuid: str) -> Job | None:
     statement = select(Job).where(Job.job_id == job_uuid)
     return session.exec(statement).first()

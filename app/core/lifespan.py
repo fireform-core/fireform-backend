@@ -1,7 +1,7 @@
 """Application lifespan: startup and shutdown hooks."""
 
-import asyncio
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     logger.info("Initializing database...")
     init_db()
-    await asyncio.to_thread(_check_llm_settings)
+    # It only writes to the log, and a provider that isn't running can take seconds to fail
+    threading.Thread(target=_check_llm_settings, daemon=True).start()
     yield
 
 

@@ -290,9 +290,8 @@ class OllamaLLM(LLM):
                         if not inspect_line(line):
                             yield line + "\n"
 
-                if buffer.strip():
-                    if not inspect_line(buffer):
-                        yield buffer.strip() + "\n"
+                if buffer.strip() and not inspect_line(buffer):
+                    yield buffer.strip() + "\n"
         except GeneratorExit:
             logger.info("pull of %s cancelled by the client", model)
             raise

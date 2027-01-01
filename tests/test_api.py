@@ -4,6 +4,7 @@ Covers every endpoint and the full upload → template → fill pipeline.
 All heavy dependencies (LLM, commonforms, filesystem) are mocked via conftest.
 """
 
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -13,6 +14,7 @@ from sqlmodel import select
 from app.api.schemas.enums import InputStatus, InputType
 from app.core.config import API_PREFIX
 from app.models import FormSubmission, Input, Template
+from app.services.external_apis.weather_api import WeatherAPI
 
 # ═══════════════════════════════════════════════════════════════════════════
 # DB model sanity
@@ -702,6 +704,17 @@ class TestWeatherEndpoints:
             "longitude": -122.42,
             "start_date": "2026-10-19",
             "end_date": "2026-10-20",
+        }
+
+    def test_forecast_lists_every_hour(self, monkeypatch):
+        hourly = MagicMock(Time=lambda: 1792368000, TimeEnd=lambda: 1792375200, Interval=lambda: 3600)
+        hourly.Variables().ValuesAsNumpy().tolist.return_value = [15.5, 15.0]
+        monkeypatch.setattr("openmeteo_requests.Client.weather_api", lambda *a, **kw: [MagicMock(Hourly=lambda: hourly)])
+
+        forecast = WeatherAPI().get_weather(37.77, -122.42, "2026-10-19", "2026-10-20", ["rain"])
+        assert forecast["hourly"] == {
+            "date": ["2026-10-19T00:00:00+00:00", "2026-10-19T01:00:00+00:00"],
+            "rain": [15.5, 15.0],
         }
 
     def test_forecast_upstream_error_is_502(self, client, monkeypatch):

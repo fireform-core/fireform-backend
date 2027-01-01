@@ -21,7 +21,6 @@ redis
 openmeteo-requests
 requests-cache
 retry-requests
-pandas
 geopy
 alembic
 reportlab

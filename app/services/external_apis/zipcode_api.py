@@ -9,9 +9,6 @@ _GEOLOCATOR = Nominatim(user_agent="fireform", timeout=10)
 
 
 class ZipCodeAPI:
-    def __init__(self):
-        pass
-
     def lookup_address(self, address: str) -> list[dict]:
         """
         Look up an address string via OpenStreetMap Nominatim and return a list

@@ -52,12 +52,27 @@ def build_schema(layout):
     # Widget types from layout (signatures already excluded by geometry.extract)
     widget_types = {w["field_name"]: w["field_type"] for w in layout["widgets"]}
 
-    # Track widgets claimed by tables
-    table_widget_set = set()
+    # Widgets claimed by tables
+    table_widget_set = {
+        m["field_name"]
+        for geo_table in layout["tables"]
+        for col in geo_table["columns"]
+        for m in col["members"]
+        if m is not None
+    }
+
+    # Scalars: non-table widgets in document order
+    singles = [
+        w["field_name"]
+        for w in layout["widgets"]
+        if w["field_name"] not in table_widget_set
+    ]
 
     all_tables = []
     all_groups = {}
-    used_col_names = set()
+    # Columns share widget_types and all_groups with the scalars, so a column
+    # named like a scalar would replace its type and tooltip.
+    used_col_names = set(singles)
 
     for ti, geo_table in enumerate(layout["tables"]):
         columns = []
@@ -74,7 +89,6 @@ def build_schema(layout):
             for ri, m in enumerate(col["members"]):
                 if m is not None:
                     members.append(m["field_name"])
-                    table_widget_set.add(m["field_name"])
                 else:
                     members.append(f"__empty_{ti}_{ci}_{ri}__")
 
@@ -91,13 +105,6 @@ def build_schema(layout):
             "caption": geo_table["caption"],
             "headers": [col["text"] for col in geo_table["columns"]],
         })
-
-    # Scalars: non-table widgets in document order
-    singles = [
-        w["field_name"]
-        for w in layout["widgets"]
-        if w["field_name"] not in table_widget_set
-    ]
 
     # Build JSON schema
     properties = {}

@@ -16,6 +16,7 @@ from app.models import Profile
 from app.services.form_filler import filler, geometry, template
 from app.services.llm import ModelInfo
 
+ICS_201 = str(Path(__file__).resolve().parents[1] / "benchmark/data/pdfs/ics_201.pdf")
 ICS_205A = str(Path(__file__).resolve().parents[1] / "benchmark/data/pdfs/ics_205a.pdf")
 TABLE = "resource_summary_0_table"
 TEMPLATE_DESCRIPTION = "Wildfire incident communications plan"
@@ -37,6 +38,39 @@ def test_template_has_geometry_table_and_tooltip_descriptions():
 
     # Scalar fields keep their PDF names and use the /TU tooltip as description
     assert props["1 Incident Name_9"]["description"] == "Incident Name:"
+
+
+def test_scalar_does_not_take_the_description_of_a_column_with_its_name():
+    # The ICS 201 has a "Time" field without a tooltip and a "Time" table column
+    schema, tables, groups = template.create_template(ICS_201)
+
+    assert schema["properties"]["Time"]["description"] == ""
+    assert tables[0]["columns"] == ["Time_1", "Actions"]
+    assert groups["Time_1"][0] == "TimeRow1"
+
+
+def test_checkbox_keeps_its_type_when_a_column_has_the_same_name():
+    def widget(name, field_type):
+        return {"field_name": name, "field_type": field_type}
+
+    row = widget("StatusRow1", 7)
+    layout = {
+        "widgets": [widget("Approved", geometry.CHECKBOX), row],
+        "tables": [
+            {"rows": 1, "caption": "", "columns": [{"text": "Approved", "members": [row]}]}
+        ],
+    }
+    tables, groups, schema = template.build_schema(layout)
+
+    assert schema["properties"]["Approved"]["enum"] == ["Yes", "Off"]
+    assert tables[0]["columns"] == ["Approved_1"]
+
+    # Both answers still reach their own widget
+    answer = {"Approved": "Yes", TABLE: [{"Approved_1": "On scene"}]}
+    assert template.expand_output(answer, tables, groups) == {
+        "Approved": "Yes",
+        "StatusRow1": "On scene",
+    }
 
 
 def test_fill_maps_rows_back_to_widgets_and_writes_pdf(tmp_path):

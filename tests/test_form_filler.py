@@ -10,8 +10,10 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from pypdf import PdfReader
 
+from app.core.errors.base import AppError
 from app.models import Profile
 from app.services.form_filler import filler, geometry, template
 from app.services.llm import ModelInfo
@@ -98,6 +100,21 @@ def test_fill_without_model_lets_the_llm_pick_its_default():
         filler.fill(ICS_205A, "Narrative text.", description=TEMPLATE_DESCRIPTION)
 
     assert call.call_args.args[2] is None
+
+
+def test_fill_refuses_a_pdf_without_form_fields(tmp_path, pdf_bytes):
+    pdf_path, out_path = tmp_path / "scan.pdf", tmp_path / "filled.pdf"
+    pdf_path.write_bytes(pdf_bytes)
+
+    with (
+        patch.object(filler, "call_model", return_value="{}") as call,
+        pytest.raises(AppError) as error,
+    ):
+        filler.fill(str(pdf_path), "Narrative text.", str(out_path))
+
+    assert error.value.error_code == "TEMPLATE_HAS_NO_FIELDS"
+    call.assert_not_called()
+    assert not out_path.exists()
 
 
 def test_call_model_goes_through_the_picked_llm(test_llm):

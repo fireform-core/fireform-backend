@@ -273,6 +273,29 @@ class TestApiKeyAccessControl:
         )
         assert resp.status_code == 401
 
+    def test_verify_api_key_uses_constant_time_compare_and_handles_non_ascii(self, monkeypatch):
+        from starlette.requests import Request
+        from app.api.deps import verify_api_key
+        from app.core.errors.base import AppError
+
+        calls = []
+        real_compare_digest = __import__("hmac").compare_digest
+
+        def spy_compare_digest(a, b):
+            calls.append((a, b))
+            return real_compare_digest(a, b)
+
+        monkeypatch.setattr("app.api.deps.hmac.compare_digest", spy_compare_digest)
+        request = Request({"type": "http", "headers": []})
+
+        verify_api_key(request, x_api_key="secret-test-key")
+        assert len(calls) == 1
+
+        with pytest.raises(AppError) as exc_info:
+            verify_api_key(request, x_api_key="caf\u00e9")
+        assert exc_info.value.status_code == 401
+        assert len(calls) == 2
+
     def test_delete_submission_requires_key_when_set(self, client, db):
         tpl_id = _seed_template(client)
         sub_id = _seed_submission(db, tpl_id)

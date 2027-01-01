@@ -1,3 +1,4 @@
+import hmac
 from pathlib import Path
 
 from fastapi import Header, Request
@@ -20,7 +21,9 @@ def verify_api_key(request: Request, x_api_key: str | None = Header(None)):
         if auth_header and auth_header.startswith("Bearer "):
             provided_key = auth_header[len("Bearer "):]
             
-    if not provided_key or provided_key != FIREFORM_API_KEY:
+    if not provided_key or not hmac.compare_digest(
+        provided_key.encode("utf-8"), FIREFORM_API_KEY.encode("utf-8")
+    ):
         raise AppError("Unauthorized", status_code=401, error_code="UNAUTHORIZED")
 
 

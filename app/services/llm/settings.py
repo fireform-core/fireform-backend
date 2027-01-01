@@ -195,8 +195,10 @@ def _model_hint(cfg) -> str:
 
 
 def is_local_url(url: str) -> bool:
-    """True for localhost, private IPs, and bare names like Docker service names."""
-    host = urlparse(url).hostname or ""
+    """True for localhost, private unicast IPs, and bare names like Docker service names."""
+    host = (urlparse(url).hostname or "").strip().lower()
+    if not host:
+        return False
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
@@ -205,6 +207,12 @@ def is_local_url(url: str) -> bool:
             or "." not in host
             or host.endswith((".local", ".internal", ".lan"))
         )
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    # Python classifies link-local (e.g. 169.254.169.254, fe80::1) and
+    # unspecified (0.0.0.0, ::) addresses as is_private; reject them explicitly.
+    if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        return False
     return ip.is_loopback or ip.is_private
 
 

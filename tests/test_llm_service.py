@@ -274,7 +274,10 @@ class TestLoadSettings:
 
 @pytest.mark.parametrize("url, local", [
     ("http://localhost:8000/v1", True),
+    ("http://LOCALHOST:8000/v1", True),
     ("http://127.0.0.1:1234/v1", True),
+    ("http://[::1]:8000/v1", True),
+    ("http://[::ffff:127.0.0.1]:8000/v1", True),
     ("http://192.168.1.20:8000/v1", True),
     ("http://10.0.0.5:8000/v1", True),
     ("http://vllm:8000/v1", True),
@@ -282,6 +285,15 @@ class TestLoadSettings:
     ("http://gpu.local:8000/v1", True),
     ("https://api.openai.com/v1", False),
     ("http://8.8.8.8:8000/v1", False),
+    ("http://169.254.169.254/latest/meta-data/", False),
+    ("http://[fe80::1]:8000/v1", False),
+    ("http://[::ffff:169.254.169.254]:8000/v1", False),
+    ("http://0.0.0.0:8000/v1", False),
+    ("http://[::]:8000/v1", False),
+    ("http://224.0.0.1:8000/v1", False),
+    ("http://[ff02::1]:8000/v1", False),
+    ("", False),
+    ("not-a-url", False),
 ])
 def test_is_local_url(url, local):
     assert is_local_url(url) is local

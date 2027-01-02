@@ -8,6 +8,7 @@ import io
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from sqlmodel import Session
 
 from app.api.schemas.enums import InputStatus, InputType
@@ -266,6 +267,29 @@ class TestTranscribeAudioTask:
         assert "transcribing" in observed_statuses
         assert "ready" in observed_statuses
         assert observed_statuses.index("transcribing") < observed_statuses.index("ready")
+
+    def test_unexpected_error_marks_input_and_job_failed(self, db, test_engine):
+        """Non-RuntimeError failures (e.g. missing audio file) must not leave rows stuck in-flight."""
+        inp, job = _seed_input_and_job(db)
+
+        def _gen():
+            with Session(test_engine) as s:
+                yield s
+
+        with (
+            patch("app.tasks.transcribe.get_session", side_effect=_gen),
+            patch.object(Path, "read_bytes", side_effect=FileNotFoundError("audio file missing")),
+            pytest.raises(FileNotFoundError, match="audio file missing"),
+        ):
+            transcribe_audio_task(str(inp.input_id), "/data/audio/missing.wav", job.job_id)
+
+        db.refresh(inp)
+        db.refresh(job)
+        assert inp.status == InputStatus.failed
+        assert "audio file missing" in inp.error_detail
+        assert job.status == "failed"
+        assert job.error["error_code"] == "TASK_FAILED"
+        assert "audio file missing" in job.error["message"]
 
 
 # ---------------------------------------------------------------------------

@@ -131,5 +131,10 @@ def transcribe_audio_task(
         _fail_records(session, input_id, job_id_str, "TRANSCRIPTION_FAILED", str(exc))
         raise
 
+    except Exception as exc:
+        logger.exception("transcribe_audio_task: unexpected error for input %s", input_id_str)
+        _fail_records(session, input_id, job_id_str, "TASK_FAILED", str(exc))
+        raise
+
     finally:
         session.close()

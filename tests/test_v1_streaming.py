@@ -147,3 +147,25 @@ def test_speech_after_a_pause(client, monkeypatch, stream, whisper_fails, expect
     sent = post.call_args.kwargs
     assert b"".join(chunks) in sent["files"]["file"][1]
     assert sent["data"]["vad_filter"] == "true"
+
+
+def test_translate_text_to_english_uses_effective_registry():
+    from app.api.routes.streaming import _translate_text_to_english
+
+    fake_registry = MagicMock()
+    fake_registry.generate_json.return_value = json.dumps({"english_translation": "Structure fire reported."})
+    fake_session = MagicMock()
+    fake_ctx = MagicMock()
+    fake_ctx.__enter__.return_value = fake_session
+    fake_ctx.__exit__.return_value = False
+
+    with (
+        patch("app.api.routes.streaming._get_db_session", return_value=fake_ctx),
+        patch("app.api.routes.streaming.llm.effective_registry", return_value=fake_registry) as mock_eff,
+        patch("app.api.routes.streaming.llm.get_registry") as mock_env_only,
+    ):
+        result = asyncio.run(_translate_text_to_english("Incendio estructural reportado."))
+
+    assert result == "Structure fire reported."
+    mock_eff.assert_called_once_with(fake_session)
+    mock_env_only.assert_not_called()

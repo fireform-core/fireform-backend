@@ -82,7 +82,8 @@ async def _translate_text_to_english(text: str) -> str:
     try:
         # Run blocking LLM call in thread pool to avoid blocking the asyncio event loop
         loop = asyncio.get_running_loop()
-        registry = llm.get_registry()
+        with _get_db_session() as session:
+            registry = llm.effective_registry(session)
         json_str = await loop.run_in_executor(
             None,
             lambda: registry.generate_json(prompt, schema),

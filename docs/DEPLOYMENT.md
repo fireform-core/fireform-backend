@@ -1,6 +1,6 @@
 # Deployment Guide
 
-This guide covers deploying FireForm using Docker. By the end, you will have the full FireForm stack (FastAPI server + Ollama AI engine) running on any machine with a single command.
+This guide covers deploying FireForm using Docker. By the end, you will have the full FireForm stack (FastAPI server + `llama.cpp` AI engine) running on any machine with a single command.
 
 ## Prerequisites
 
@@ -34,8 +34,8 @@ make fireform
 
 For deployment on a Linux station server:
 
-1.  **Start services:** `docker compose -f docker/prod/compose.yml -f docker/prod/compose.postgres.yml --env-file docker/.env.prod up -d` (leave out `compose.postgres.yml` if `DATABASE_URL` points at an existing PostgreSQL server)
-2.  **Pull model:** `docker compose -f docker/prod/compose.yml --env-file docker/.env.prod exec ollama ollama pull <OLLAMA_MODEL>`
+1.  **Configure env:** Copy `docker/.env.example` to `docker/.env.prod` and set production values (`DATABASE_URL`, `FRONTEND_ORIGINS`, `APP_PORT`, `LLAMA_CPP_BASE_URL=http://llama-cpp:8080/v1`, `LLAMA_CPP_MODELS=Qwen2.5-1.5B-Instruct-Q4_K_M`).
+2.  **Start services:** `docker compose -f docker/prod/compose.yml -f docker/prod/compose.postgres.yml --env-file docker/.env.prod up -d` (leave out `compose.postgres.yml` if `DATABASE_URL` points at an existing PostgreSQL server). On first start, `llama-model-init` downloads the configured GGUF model into the `llama_models` volume before `llama-cpp` launches.
 3.  **Access:** The FireForm API is now accessible at `http://<station-server-ip>:8000`
 
 **HTTPS Note:** For HTTPS, point your department's reverse proxy (nginx/Apache) to port 8000.
@@ -43,5 +43,5 @@ For deployment on a Linux station server:
 ## Known Limitations
 
 - **PostgreSQL** is the database (`docker/prod/compose.postgres.yml` for a bundled instance).
-- **Model download** (~1GB for the default `qwen2.5:1.5b`) is required on first run.
-- **CPU inference** is used by default, but Ollama will use CUDA if an NVIDIA GPU is detected.
+- **Model download** (~1GB for the default `Qwen2.5-1.5B-Instruct-Q4_K_M.gguf`) is required on first run and handled automatically by `llama-model-init`.
+- **CPU inference** is used by default (`ghcr.io/ggml-org/llama.cpp:server`). To use GPU acceleration, override `LLAMA_CPP_IMAGE` in `docker/.env.prod` (e.g., a CUDA tag). Ollama remains supported as an optional external provider via `OLLAMA_MODELS=*` and `OLLAMA_HOST`.

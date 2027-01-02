@@ -38,5 +38,5 @@ different from the host, such as service names and data directories.
 | `postgres_data`    | `/var/lib/postgresql/data` | PostgreSQL database             |
 | `redis_data`       | `/data`                | Redis job queue                     |
 | `fireform_uploads` | `/data/uploads` (dev), `/app/data` (prod) | Uploaded templates + generated PDFs |
-| `ollama_data`      | `/root/.ollama`        | Ollama model weights                |
+| `llama_models`     | `/models`              | llama.cpp GGUF model weights        |
 | `whisper_models`   | `/data/whisper`        | Whisper model cache                 |

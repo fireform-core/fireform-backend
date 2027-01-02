@@ -1,37 +1,53 @@
 # Database and API Management
 
-This guide explains how to set up, initialize, and manage the FireForm database.
+This guide explains how the FireForm database is initialized and how to check
+that the API can reach it. For the full local setup, start with the
+[Setup Guide](1.%20SETUP.md).
 
 ## Database Setup
 
-To create the database file and initialize the tables, run the following command from the project root:
+The supported local setup runs the backend with Docker:
 
 ```bash
-python -m api.db.init_db
+make init
+make fireform
 ```
 
-> [!TIP]
-> After running this, you should see a `.db` file in the root of the project.
+`make init` creates `docker/.env.dev` from the example file. `make fireform`
+builds and starts the containers; the app entrypoint runs database migrations
+on startup, so there is no separate database initialization command to run.
+
+The Docker setup uses PostgreSQL. SQLite is used in desktop/local contexts,
+so do not expect a `.db` file in the project root after starting the Docker
+setup.
 
 ## Running the API
 
-Once the database is initialized, start the FastAPI server:
+Once `make fireform` finishes, the API is available at
+<http://localhost:8000>. Useful day-to-day commands:
 
 ```bash
-uvicorn api.main:app --reload
+make up    # start containers again
+make down  # stop containers, data is preserved
+make logs  # stream container logs
 ```
-
-If successful, you will see: `INFO: Uvicorn running on http://127.0.0.1:8000`
 
 ## Testing Endpoints
 
-1.  Open your browser and go to [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
-2.  Use the **Swagger UI** to test endpoints like `POST /templates/create`.
-3.  Click **"Try it out"**, fill in the data, and click **"Execute"**.
+1. Check the health endpoint: <http://localhost:8000/api/v1/health>.
+2. Open the Swagger UI at <http://localhost:8000/docs>.
+3. Expand an endpoint, click **Try it out**, fill in the data, and click
+   **Execute**.
+
+If the containers start but the API does not respond, check `make logs-app`.
+Migrations run on startup, so the API can take a few seconds to answer.
 
 ## Database Visualization
 
-The database file is excluded from Git to avoid conflicts. To visualize the database:
+The PostgreSQL data lives in a Docker volume and is preserved across
+`make down`. To inspect it, connect with your usual PostgreSQL client using
+the settings in `docker/.env.dev`, or open a shell in the app container with
+`make shell`.
 
-1.  Install the **SQLite3 Editor** extension in VS Code.
-2.  Open the `.db` file directly.
+Only use `make super-clean` when you intend to delete all local data,
+including the database volume.

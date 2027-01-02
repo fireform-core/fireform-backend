@@ -242,6 +242,13 @@ transcribe:
       For stored voice inputs with async transcription, use POST /input/voice.
     tags:
       - forms
+    parameters:
+      - name: language
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Optional ISO 639-1 / BCP-47 language code (en, es, ca, hi, zh-Hans, fr, pt-BR, or auto; zh-Hans maps to zh and pt-BR maps to pt at Whisper)
     requestBody:
       required: true
       content:
@@ -292,6 +299,25 @@ transcribe:
                   - m4a
                   - ogg
                   - webm
+      "422":
+        description: Unsupported language parameter
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/ErrorResponse"
+            example:
+              error_code: "UNSUPPORTED_LANGUAGE"
+              message: "Unsupported language 'pt'. Supported languages: en, es, ca, hi, zh-Hans, fr, pt-BR."
+              detail:
+                language: "pt"
+                supported_languages:
+                  - en
+                  - es
+                  - ca
+                  - hi
+                  - zh-Hans
+                  - fr
+                  - pt-BR
       "502":
         description: Whisper returned an error
         content:
@@ -341,8 +367,9 @@ submissions_analytics:
     operationId: getSubmissionAnalytics
     summary: Summary statistics over all submissions
     description: |
-      Counts submissions in total, per template and per day, and lists the 12
-      most common words in the narratives (stop words removed).
+      Counts submissions in total, per template and per day, with the busiest day
+      and the average per active day, and lists the 12 most common words in the
+      narratives (stop words removed).
     tags:
       - forms
     responses:
@@ -354,11 +381,18 @@ submissions_analytics:
               $ref: "../schemas/form-record.yaml#/SubmissionAnalytics"
             example:
               total_submissions: 3
+              active_days: 2
+              average_per_active_day: 1.5
+              busiest_day:
+                date: "2026-10-30"
+                count: 2
               by_template:
                 - template_name: "ICS 209 Incident Status Summary"
                   count: 2
+                  percentage: 66.7
                 - template_name: "Manual Test Template"
                   count: 1
+                  percentage: 33.3
               by_date:
                 - date: "2026-10-29"
                   count: 1

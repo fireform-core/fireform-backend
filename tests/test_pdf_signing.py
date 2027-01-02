@@ -17,6 +17,14 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 from pyhanko.pdf_utils.reader import PdfFileReader
+from pypdf import PdfWriter
+from pypdf.generic import (
+    ArrayObject,
+    DictionaryObject,
+    FloatObject,
+    NameObject,
+    TextStringObject,
+)
 
 from app.core import config
 from app.main import app
@@ -61,6 +69,32 @@ def _make_ec_cert_and_key(cn: str = "Test EC Officer"):
     )
     der = cert.public_bytes(serialization.Encoding.DER)
     return key, der, hashlib.sha256(der).hexdigest()
+
+
+def _write_pdf_with_nested_signature_field(path: Path) -> None:
+    """One page with an empty /Sig widget whose full name is form1.Signature."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    parent = DictionaryObject({NameObject("/T"): TextStringObject("form1")})
+    parent_ref = writer._add_object(parent)
+    widget_ref = writer._add_object(
+        DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Annot"),
+                NameObject("/Subtype"): NameObject("/Widget"),
+                NameObject("/FT"): NameObject("/Sig"),
+                NameObject("/T"): TextStringObject("Signature"),
+                NameObject("/Rect"): ArrayObject(FloatObject(v) for v in (150, 690, 350, 720)),
+                NameObject("/Parent"): parent_ref,
+            }
+        )
+    )
+    parent[NameObject("/Kids")] = ArrayObject([widget_ref])
+    page[NameObject("/Annots")] = ArrayObject([widget_ref])
+    writer._root_object[NameObject("/AcroForm")] = writer._add_object(
+        DictionaryObject({NameObject("/Fields"): ArrayObject([parent_ref])})
+    )
+    writer.write(path)
 
 
 def test_raw_ecdsa_to_der_roundtrip():
@@ -136,6 +170,34 @@ def test_sign_ec_certificate_with_os_store(tmp_path, monkeypatch):
             assert len(reader.embedded_signatures) == 1
 
 
+def test_sign_uses_signature_field_nested_under_a_parent(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "LLM_SECRET_KEY_FILE", tmp_path / "secrets" / "llm_secret.key")
+    key, der, fp = _make_rsa_cert_and_key()
+    meta = os_cert_store._cert_metadata_from_der(der)
+    cert_entry = {k: v for k, v in meta.items() if k != "der"}
+
+    def fake_sign(fingerprint: str, data: bytes, digest_algorithm: str) -> bytes:
+        return key.sign(data, padding.PKCS1v15(), hashes.SHA256())
+
+    pdf_path = tmp_path / "nested.pdf"
+    _write_pdf_with_nested_signature_field(pdf_path)
+
+    with (
+        patch.object(os_cert_store, "is_os_store_supported", return_value=True),
+        patch.object(os_cert_store, "list_os_certificates", return_value=[cert_entry]),
+        patch.object(os_cert_store, "get_os_certificate_der", return_value=der),
+        patch.object(os_cert_store, "sign_data_with_os_certificate", side_effect=fake_sign),
+    ):
+        pdf_signer.select_os_certificate(fp)
+        assert pdf_signer.sign_pdf_if_configured(pdf_path) is True
+
+    with pdf_path.open("rb") as f:
+        reader = PdfFileReader(f, strict=False)
+        # The form's own field is signed, and no second field is added next to it.
+        assert [s.field_name for s in reader.embedded_signatures] == ["form1.Signature"]
+        assert len(reader.root["/AcroForm"]["/Fields"]) == 1
+
+
 def test_signing_certificate_endpoints(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "LLM_SECRET_KEY_FILE", tmp_path / "secrets" / "llm_secret.key")
     _, der, fp = _make_rsa_cert_and_key("API Officer")
@@ -193,3 +255,16 @@ def test_fill_and_persist_keeps_unsigned_pdf_when_signing_fails(tmp_path, monkey
 
     assert Path(submission.output_pdf_path).is_file()
     assert "digital signing failed: Keychain locked" in getattr(submission, "_signing_warning", "")
+
+
+def test_sign_pdf_if_configured_ignores_corrupt_metadata(tmp_path, monkeypatch):
+    key_file = tmp_path / "llm_secret.key"
+    meta_file = tmp_path / "signing_cert.json"
+    meta_file.write_text("{corrupt", encoding="utf-8")
+    pdf_copy = tmp_path / "sample.pdf"
+    shutil.copy(SAMPLE_PDF, pdf_copy)
+
+    monkeypatch.setattr(config, "LLM_SECRET_KEY_FILE", key_file)
+
+    assert pdf_signer.get_certificate_status()["configured"] is False
+    assert pdf_signer.sign_pdf_if_configured(pdf_copy) is False

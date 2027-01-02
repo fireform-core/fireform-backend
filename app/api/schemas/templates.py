@@ -1,4 +1,7 @@
-from pydantic import BaseModel, ConfigDict
+from enum import Enum
+
+from pydantic import BaseModel, ConfigDict, Field
+
 
 class TemplateCreate(BaseModel):
     name: str
@@ -46,3 +49,27 @@ class TemplateUploadResponse(BaseModel):
     fields: list[ExtractedField] = []
     schema_data: dict | None = None
     tables: list[dict] | None = None
+
+
+class ImportConflictStrategy(str, Enum):
+    rename = "rename"
+    skip = "skip"
+    overwrite = "overwrite"
+
+
+class TemplateExportRequest(BaseModel):
+    template_ids: list[int] | None = Field(
+        default=None,
+        description="Template IDs to export. Omit or leave empty to export all templates.",
+    )
+
+
+class TemplateImportSkipped(BaseModel):
+    name: str
+    reason: str
+
+
+class TemplateImportResponse(BaseModel):
+    imported: list[TemplateResponse] = []
+    updated: list[TemplateResponse] = []
+    skipped: list[TemplateImportSkipped] = []

@@ -3,6 +3,7 @@ import logging
 import os
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from alembic.config import Config
@@ -46,7 +47,12 @@ def _backup_sqlite_database(database_path: Path) -> Path:
     os.close(fd)
     backup_path = Path(backup_name)
     try:
-        with sqlite3.connect(database_path) as source, sqlite3.connect(backup_path) as target:
+        # sqlite3's own context manager only ends the transaction; an open handle
+        # stops Windows from deleting the backup file later.
+        with (
+            closing(sqlite3.connect(database_path)) as source,
+            closing(sqlite3.connect(backup_path)) as target,
+        ):
             source.backup(target)
     except Exception:
         backup_path.unlink(missing_ok=True)
@@ -56,7 +62,10 @@ def _backup_sqlite_database(database_path: Path) -> Path:
 
 def _restore_sqlite_database(database_path: Path, backup_path: Path) -> None:
     engine.dispose()
-    with sqlite3.connect(backup_path) as source, sqlite3.connect(database_path) as target:
+    with (
+        closing(sqlite3.connect(backup_path)) as source,
+        closing(sqlite3.connect(database_path)) as target,
+    ):
         source.backup(target)
 
 

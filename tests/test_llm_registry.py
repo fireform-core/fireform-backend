@@ -692,6 +692,22 @@ class TestLLMEndpoints:
         )
         assert allowed.status_code == 200
 
+    def test_validation_error_redacts_api_key_field(self, client):
+        secret = "should-not-appear-in-422"
+        response = client.put(
+            f"{API_PREFIX}/system/llm/providers/config/custom",
+            json={"api_key": [secret], "base_url": "http://vllm:8000/v1"},
+        )
+        assert response.status_code == 422
+        body = response.json()
+        assert body["error_code"] == "VALIDATION_ERROR"
+        assert secret not in response.text
+        api_key_errors = [
+            err for err in body["validation_errors"] if err["field"] == "api_key"
+        ]
+        assert api_key_errors
+        assert api_key_errors[0]["value"] == "[redacted]"
+
     def test_external_consent_422_does_not_echo_candidate_key(self, client, db, caplog):
         secret = "candidate-secret-never-echo"
 

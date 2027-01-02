@@ -6,9 +6,10 @@ from sqlmodel import Session
 from app.api.schemas.enums import InputStatus, InputType, JobStatus, JobType
 from app.core.config import AUDIO_DIR
 from app.core.errors.base import AppError
-from app.db.repositories import create_input, create_job, get_input, update_job
+from app.db.repositories import create_input, create_job, get_input, update_input, update_job
 from app.models import Input, Job
 from app.tasks.transcribe import transcribe_audio_task
+from app.services.whisper import whisper_lang_kwargs
 
 
 class InputService:
@@ -40,6 +41,7 @@ class InputService:
         station_id: str | None,
         responder_badge: str | None,
         incident_date_hint: date | None,
+        language: str | None = None,
     ) -> tuple[Input, Job]:
         record = self.build_voice_input(
             original_filename=filename,
@@ -51,19 +53,36 @@ class InputService:
 
         AUDIO_DIR.mkdir(parents=True, exist_ok=True)
         audio_path = AUDIO_DIR / f"{record.input_id}.{ext}"
-        audio_path.write_bytes(audio_content)
 
-        # Create Job, dispatch, and backfill celery_task_id.
-        # On any failure after the file write, remove the orphaned audio file.
+        # Write audio, create Job, dispatch, and backfill celery_task_id.
+        # On any failure, remove the orphaned audio file and mark DB rows failed
+        # so polling clients do not stay stuck in "queued" indefinitely.
+        job: Job | None = None
         try:
+            audio_path.write_bytes(audio_content)
             job = Job(celery_task_id="", job_type=JobType.transcription, status=JobStatus.queued)
             job = create_job(session, job)
-            result = transcribe_audio_task.delay(str(record.input_id), str(audio_path), job.job_id)
+            result = transcribe_audio_task.delay(
+                str(record.input_id),
+                str(audio_path),
+                job.job_id,
+                **whisper_lang_kwargs(language),
+            )
             job.celery_task_id = result.id
             job = update_job(session, job)
-        except Exception:
+        except Exception as exc:
             if audio_path.exists():
                 audio_path.unlink()
+            now = datetime.now(timezone.utc)
+            if job is not None and job.id is not None:
+                job.status = JobStatus.failed
+                job.error = {"error_code": "QUEUE_UNAVAILABLE", "message": str(exc)}
+                job.updated_at = now
+                update_job(session, job)
+            record.status = InputStatus.failed
+            record.error_detail = str(exc)
+            record.updated_at = now
+            update_input(session, record)
             raise
 
         return record, job

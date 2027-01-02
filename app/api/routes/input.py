@@ -21,7 +21,7 @@ from app.core.errors.base import AppError
 from app.db.repositories import create_input
 from app.db.repositories import get_input as repo_get_input
 from app.services.input import InputService
-from app.services.whisper import check_whisper_available
+from app.services.whisper import check_whisper_available, normalize_transcription_language
 
 router = APIRouter(prefix="/input", tags=["input"])
 
@@ -34,8 +34,14 @@ def submit_voice_input(
     station_id: str | None = Form(default=None),
     responder_badge: str | None = Form(default=None),
     incident_date_hint: date | None = Form(default=None),
+    language: str | None = Form(
+        default=None,
+        description="Optional language code (en, es, ca, hi, zh-Hans, fr, pt-BR, or auto). zh-Hans->zh, pt-BR->pt at Whisper.",
+    ),
     db: Session = Depends(get_db),
 ):
+    norm_lang = normalize_transcription_language(language)
+
     # 415 — format check (HTTP concern, before any I/O)
     filename = audio_file.filename or ""
     ext = check_audio_format(filename)
@@ -74,6 +80,7 @@ def submit_voice_input(
         station_id=station_id,
         responder_badge=responder_badge,
         incident_date_hint=incident_date_hint,
+        language=norm_lang.value if norm_lang else None,
     )
 
     return VoiceInputResponse(

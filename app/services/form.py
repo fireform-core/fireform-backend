@@ -27,16 +27,130 @@ from app.services.pdf_signer import sign_pdf_if_configured
 
 logger = logging.getLogger(__name__)
 
+# Common words to leave out of the common terms, for every supported language
 _STOPWORDS = {
-    "the", "and", "a", "of", "to", "in", "is", "that", "it", "was", "for", "on",
-    "as", "with", "by", "at", "an", "be", "this", "are", "from", "or", "have",
-    "has", "had", "but", "not", "he", "she", "they", "we", "i", "you", "my", "his",
-    "her", "their", "our", "me", "him", "them", "us", "about", "there", "their",
-    "were", "been", "would", "could", "should", "will", "can", "no", "yes", "any",
-    "so", "very", "patient", "presents", "with", "reported", "history", "shows",
-    "left", "right", "pain", "due", "after", "before", "emergency", "department",
-    "medical", "clinical"
+    "en": {
+        "the", "and", "a", "of", "to", "in", "is", "that", "it", "was", "for", "on",
+        "as", "with", "by", "at", "an", "be", "this", "are", "from", "or", "have",
+        "has", "had", "but", "not", "he", "she", "they", "we", "i", "you", "my", "his",
+        "her", "their", "our", "me", "him", "them", "us", "about", "there",
+        "were", "been", "would", "could", "should", "will", "can", "no", "yes", "any",
+        "so", "very", "patient", "presents", "reported", "history", "shows",
+        "left", "right", "pain", "due", "after", "before", "emergency", "department",
+        "medical", "clinical",
+    },
+    "es": {
+        "el", "la", "los", "las", "un", "una", "uno", "de", "del", "a", "al", "en", "y",
+        "o", "que", "se", "su", "sus", "le", "les", "lo", "nos", "con", "por", "para",
+        "sin", "sobre", "entre", "desde", "hasta", "durante", "tras", "antes", "después",
+        "cuando", "donde", "como", "porque", "debido", "pero", "más", "muy", "también",
+        "no", "este", "esta", "estos", "estas", "ese", "esa", "todo", "toda", "todos",
+        "todas", "es", "son", "ser", "sido", "era", "eran", "fue", "fueron", "está",
+        "están", "estaba", "estaban", "ha", "han", "hemos", "había", "habían", "hay",
+        "hubo",
+    },
+    "ca": {
+        "el", "la", "els", "les", "un", "una", "uns", "unes", "de", "del", "dels", "a",
+        "al", "als", "en", "i", "o", "que", "es", "se", "hi", "li", "ens", "seu", "seva",
+        "seus", "seves", "amb", "per", "pel", "pels", "sense", "sobre", "entre", "des",
+        "fins", "durant", "abans", "després", "quan", "on", "com", "perquè", "però",
+        "més", "molt", "també", "no", "aquest", "aquesta", "aquests", "aquestes", "això",
+        "tot", "tota", "tots", "totes", "és", "són", "ser", "era", "eren", "està",
+        "estan", "estat", "estava", "estaven", "ha", "han", "hem", "haver", "havia",
+        "havien", "va", "van", "vam", "vaig",
+    },
+    "hi": {
+        "और", "के", "की", "को", "का", "से", "में", "पर", "है", "हैं", "था", "थे", "थी",
+        "थीं", "यह", "वह", "इस", "उस", "इन", "उन", "एक", "लिए", "द्वारा", "साथ", "गया",
+        "गई", "गए", "किया", "होगा", "करने", "कहा", "बताया", "सभी", "कुछ", "कोई", "नहीं",
+        "लेकिन", "तथा", "एवं", "जब", "तब", "जहाँ", "यहाँ", "वहाँ", "कहाँ", "क्यों", "कैसे",
+        "अपना", "अपने", "अपनी", "हुआ", "हुई", "हुए", "रहा", "रही", "रहे", "सकता", "सकती",
+        "सकते", "पास", "बाद", "पहले", "बिना", "भी", "ही", "तो", "जो", "जिसे", "जिसने",
+        "होता", "होती", "होते",
+    },
+    "zh-Hans": {
+        "的", "了", "在", "是", "和", "与", "及", "或", "等", "于", "已", "被", "将", "把",
+        "从", "并", "而", "但", "为", "也", "都", "仍", "该", "此", "这", "那",
+        "我们", "他们", "它们", "这个", "那个", "这些", "那些", "进行", "发生", "出现",
+        "以及", "因为", "所以", "但是", "如果", "已经", "正在", "没有", "可以", "需要",
+        "报告", "表示", "目前", "随后", "因此", "其中", "同时", "通过",
+    },
+    "fr": {
+        "le", "la", "les", "un", "une", "des", "du", "de", "au", "aux", "en", "à",
+        "dans", "par", "pour", "avec", "sans", "sur", "sous", "entre", "vers", "chez",
+        "et", "ou", "où", "mais", "donc", "ni", "car", "si", "que", "qui", "quoi",
+        "dont", "ce", "cet", "cette", "ces", "se", "sa", "son", "ses", "leur", "leurs",
+        "mon", "ma", "mes", "nos", "vos", "il", "elle", "ils", "elles", "on", "nous",
+        "vous", "est", "sont", "était", "étaient", "été", "être", "ont", "avait",
+        "avaient", "avoir", "fait", "plus", "très", "tout", "tous", "toute", "toutes",
+        "autre", "autres", "comme", "après", "avant", "pendant", "depuis", "jusqu",
+        "déjà", "aussi", "bien", "ne", "pas", "non", "oui", "aujourd", "hui",
+    },
+    "pt-BR": {
+        "o", "a", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos",
+        "das", "no", "na", "nos", "nas", "ao", "aos", "à", "às", "em", "por", "pelo",
+        "pela", "pelos", "pelas", "para", "com", "sem", "sob", "sobre", "entre", "até",
+        "após", "antes", "durante", "desde", "e", "ou", "mas", "porém", "contudo",
+        "todavia", "entretanto", "porque", "pois", "como", "quando", "onde", "que",
+        "quem", "qual", "quais", "cujo", "cuja", "cujos", "cujas", "se", "este",
+        "esta", "estes", "estas", "isto", "esse", "essa", "esses", "essas", "isso",
+        "aquele", "aquela", "aqueles", "aquelas", "aquilo", "ele", "ela", "eles",
+        "elas", "nós", "você", "vocês", "seu", "sua", "seus", "suas", "meu", "minha",
+        "meus", "minhas", "nosso", "nossa", "nossos", "nossas", "é", "são", "ser",
+        "era", "eram", "foi", "foram", "está", "estão", "estava", "estavam", "estar",
+        "tem", "têm", "tinha", "tinham", "ter", "teve", "tiveram", "há", "havia",
+        "houve", "já", "não", "sim", "muito", "muita", "muitos", "muitas", "mais",
+        "menos", "também", "ainda", "então", "aqui", "ali", "lá", "tudo", "todo",
+        "toda", "todos", "todas", "outro", "outra", "outros", "outras", "mesmo",
+        "mesma", "mesmos", "mesmas", "pode", "podem",
+    },
 }
+
+# Spanish, Catalan, French, or Portuguese stop words that are real words in an English report
+# (e.g. a van, ALS, car, do, DOS, era, hay, per, plus, pour, son). They don't count when
+# guessing the language, so short English notes keep them.
+_ALSO_ENGLISH = {
+    "als", "car", "do", "dos", "era", "hay", "per", "plus", "pour", "son", "van",
+}
+
+# Devanagari combining marks (vowel signs, nukta, anusvara, visarga, virama) so
+# Python's re engine keeps whole Hindi words intact instead of splitting at matras.
+_DEVANAGARI_MARKS = "\u0900-\u0903\u093a-\u094f\u0951-\u0957\u0962-\u0963"
+_HAN_RANGE = "\u4e00-\u9fff"
+
+# Letters of any non-Han script plus optional Devanagari combining marks. Catalan also
+# has "·" inside words, like in "col·lisió".
+_WORD_UNIT = rf"(?:[^\W\d_{_HAN_RANGE}][{_DEVANAGARI_MARKS}]*)+"
+_WORD = re.compile(
+    rf"(?<![^\W{_HAN_RANGE}])(?<![{_DEVANAGARI_MARKS}])"
+    rf"{_WORD_UNIT}(?:·{_WORD_UNIT})*"
+    rf"(?![^\W{_HAN_RANGE}])(?![{_DEVANAGARI_MARKS}])"
+)
+_HAN_RUN = re.compile(rf"[{_HAN_RANGE}]+")
+# Unambiguous Mandarin stop particles and connectors to segment unspaced Han runs
+# without adding heavy NLP dependencies or altering Latin/Devanagari tokenization.
+_ZH_SPLIT_TERMS = sorted(
+    _STOPWORDS["zh-Hans"] - {"等", "这", "那", "此", "该", "为", "从", "于"},
+    key=len,
+    reverse=True,
+)
+_ZH_STOP_SPLIT = re.compile("|".join(re.escape(term) for term in _ZH_SPLIT_TERMS))
+
+
+def _get_terms(narrative: str) -> list[str]:
+    """Words of a narrative that can be common terms (2-15 chars for Hanzi, 3-15 otherwise)."""
+    lowered = narrative.lower()
+    words = _WORD.findall(lowered)
+    # The language isn't stored, so use the list that matches the most words (English on a tie)
+    stopwords = max(_STOPWORDS.values(), key=lambda s: len((s - _ALSO_ENGLISH).intersection(words)))
+    terms = [w for w in words if 3 <= len(w) <= 15 and w not in stopwords]
+
+    zh_stops = _STOPWORDS["zh-Hans"]
+    for run in _HAN_RUN.findall(lowered):
+        for chunk in _ZH_STOP_SPLIT.split(run):
+            if 2 <= len(chunk) <= 15 and chunk not in zh_stops:
+                terms.append(chunk)
+    return terms
 
 
 class FormService:
@@ -190,21 +304,31 @@ class FormService:
             template_counts[template_name] += 1
 
             if sub.created_at:
-                date_str = sub.created_at.strftime("%Y-%m-%d")
-                daily_counts[date_str] += 1
+                daily_counts[sub.created_at.date()] += 1
 
             if sub.input_text:
-                found_words = re.findall(r"\b[a-zA-Z]{3,15}\b", sub.input_text.lower())
-                for w in found_words:
-                    if w not in _STOPWORDS:
-                        words.append(w)
+                words.extend(_get_terms(sub.input_text))
 
-        sorted_daily = [{"date": k, "count": v} for k, v in sorted(daily_counts.items())]
-        sorted_templates = [{"template_name": k, "count": v} for k, v in template_counts.most_common()]
+        # Days without submissions are in the list too, so the chart shows them as 0
+        sorted_daily = []
+        if daily_counts:
+            day, last_day = min(daily_counts), max(daily_counts)
+            while day <= last_day:
+                sorted_daily.append({"date": day.isoformat(), "count": daily_counts[day]})
+                day += timedelta(days=1)
+
+        sorted_templates = [
+            {"template_name": k, "count": v, "percentage": round(100 * v / total_submissions, 1)}
+            for k, v in template_counts.most_common()
+        ]
         common_terms = [{"word": k, "count": v} for k, v in Counter(words).most_common(12)]
+        active_days = len(daily_counts)
 
         return {
             "total_submissions": total_submissions,
+            "active_days": active_days,
+            "average_per_active_day": round(total_submissions / active_days, 1) if active_days else 0,
+            "busiest_day": max(sorted_daily, key=lambda d: d["count"], default=None),
             "by_template": sorted_templates,
             "by_date": sorted_daily,
             "common_terms": common_terms,

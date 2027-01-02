@@ -110,6 +110,39 @@ class TestSubmitTextInput:
         body = resp.json()
         assert body["error_code"] == "VALIDATION_ERROR"
 
+    def test_422_json_body_without_json_content_type(self, client):
+        # curl -d without Content-Type: application/json sends form encoding;
+        # FastAPI leaves the body as bytes on the validation error input.
+        narrative = (
+            "Kitchen fire on the second floor. Two engines responded "
+            "and nobody was hurt."
+        )
+        resp = client.post(
+            TEXT_URL,
+            content=f'{{"narrative": "{narrative}"}}'.encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["error_code"] == "VALIDATION_ERROR"
+        assert body["message"] == "Request validation failed"
+        assert body["validation_errors"]
+        # The raw body is bytes. Leave it out of the JSON envelope.
+        for err in body["validation_errors"]:
+            assert not isinstance(err["value"], (bytes, bytearray))
+
+    def test_422_nan_in_json_body(self, client):
+        # json.loads accepts NaN, but the 422 body cannot include it.
+        resp = client.post(
+            TEXT_URL,
+            content='{"narrative": NaN}',
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["error_code"] == "VALIDATION_ERROR"
+        assert body["message"] == "Request validation failed"
+
 
 # ---------------------------------------------------------------------------
 # GET /api/v1/input/{input_id}

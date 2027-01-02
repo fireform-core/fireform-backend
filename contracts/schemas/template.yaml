@@ -142,3 +142,53 @@ MakeFillableResponse:
       type: integer
       nullable: true
       description: Number of fillable widgets in the new copy
+
+ImportConflictStrategy:
+  type: string
+  enum:
+    - rename
+    - skip
+    - overwrite
+  default: rename
+  description: How to handle an imported template whose name already exists
+
+TemplateExportRequest:
+  type: object
+  properties:
+    template_ids:
+      type: array
+      nullable: true
+      items:
+        type: integer
+      description: Template IDs to export. Omit or pass an empty list to export all templates.
+
+TemplateImportSkipped:
+  type: object
+  required:
+    - name
+    - reason
+  properties:
+    name:
+      type: string
+    reason:
+      type: string
+
+TemplateImportResponse:
+  type: object
+  required:
+    - imported
+    - updated
+    - skipped
+  properties:
+    imported:
+      type: array
+      items:
+        $ref: "#/Template"
+    updated:
+      type: array
+      items:
+        $ref: "#/Template"
+    skipped:
+      type: array
+      items:
+        $ref: "#/TemplateImportSkipped"

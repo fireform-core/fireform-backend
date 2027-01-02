@@ -1,3 +1,4 @@
+import json
 import logging
 
 from fastapi import Request
@@ -8,6 +9,25 @@ from app.core.config import RETRY_AFTER_SECONDS
 from app.core.errors.base import AppError
 
 logger = logging.getLogger(__name__)
+
+
+def _validation_error_value(field: str, raw):
+    """Return a value that can be placed in the 422 JSON body.
+
+    Missing Content-Type leaves the raw body as bytes, and JSON can carry
+    NaN. Starlette refuses both, which used to turn a 422 into a 500.
+    Omit those values instead of decoding the body: some endpoints accept
+    an API key in the JSON payload.
+    """
+    if "api_key" in field.lower():
+        return "[redacted]"
+    if raw is None:
+        return None
+    try:
+        json.dumps(raw, allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+    return raw
 
 
 def register_exception_handlers(app):
@@ -36,7 +56,7 @@ def register_exception_handlers(app):
             validation_errors.append({
                 "field": field or None,
                 "issue": error.get("msg"),
-                "value": "[redacted]" if "api_key" in field.lower() else error.get("input"),
+                "value": _validation_error_value(field, error.get("input")),
             })
         return JSONResponse(
             status_code=422,

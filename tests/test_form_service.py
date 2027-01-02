@@ -5,8 +5,11 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
-from app.models import Template
-from app.services.form import FormService
+import pytest
+
+from app.api.schemas.enums import SupportedLanguage
+from app.models import FormSubmission, Template
+from app.services.form import _STOPWORDS, FormService
 
 
 def test_fill_and_persist_passes_template_description_to_filler(tmp_path):
@@ -80,3 +83,82 @@ def test_fills_in_the_same_second_do_not_share_an_output_file(tmp_path, db):
 
     contents = [(tmp_path / s.output_pdf_path).read_text(encoding="utf-8") for s in submissions]
     assert contents == ["Fire on Ridge Road.", "Flood on Mill Lane."]
+
+
+@pytest.mark.parametrize(
+    "narrative, terms",
+    [
+        (
+            "Van hit a hay truck, ALS requested.",
+            {"van", "hit", "hay", "truck", "als", "requested"},
+        ),
+        (
+            "La explosión dañó el almacén y no hay víctimas.",
+            {"explosión", "dañó", "almacén", "víctimas"},
+        ),
+        (
+            "Els bombers van atendre els il·lesos de la col·lisió.",
+            {"bombers", "atendre", "il·lesos", "col·lisió"},
+        ),
+        (
+            "मुख्य सड़क पर इमारत में आग लगी और दो दमकल गाड़ियाँ घटनास्थल पर पहुँचीं।",
+            {"मुख्य", "सड़क", "इमारत", "लगी", "दमकल", "गाड़ियाँ", "घटनास्थल", "पहुँचीं"},
+        ),
+        (
+            "主街发生建筑火灾，两辆消防车到达现场进行灭火。",
+            {"主街", "建筑火灾", "两辆消防车到达现场", "灭火"},
+        ),
+        (
+            "Les pompiers sont arrivés sur les lieux pour éteindre l'incendie dans le bâtiment.",
+            {"pompiers", "arrivés", "lieux", "éteindre", "incendie", "bâtiment"},
+        ),
+        (
+            "O caminhão dos bombeiros respondeu a um incêndio estrutural na Rua Principal.",
+            {"caminhão", "bombeiros", "respondeu", "incêndio", "estrutural", "rua", "principal"},
+        ),
+    ],
+    ids=["en", "es", "ca", "hi", "zh-Hans", "fr", "pt-BR"],
+)
+def test_common_terms_in_every_language(db, narrative, terms):
+    """Words with accents count, and each language has its own stop words: "van" is
+    a vehicle in English, but only part of the past tense in Catalan."""
+    db.add(FormSubmission(template_id=1, input_text=narrative, output_pdf_path="filled.pdf"))
+    db.commit()
+
+    common_terms = FormService().get_analytics(db)["common_terms"]
+
+    assert {term["word"] for term in common_terms} == terms
+
+
+def test_analytics_numbers(db):
+    db.add(Template(id=1, name="ICS 201", fields={}, pdf_path="ics_201.pdf"))
+    db.add(Template(id=2, name="ICS 213", fields={}, pdf_path="ics_213.pdf"))
+    for day, template_id in [(1, 1), (1, 1), (1, 2), (4, 1)]:
+        db.add(FormSubmission(
+            template_id=template_id,
+            input_text="Fire on Ridge Road.",
+            output_pdf_path="filled.pdf",
+            created_at=datetime(2026, 12, day, 12, tzinfo=timezone.utc),
+        ))
+    db.commit()
+
+    analytics = FormService().get_analytics(db)
+
+    assert analytics["active_days"] == 2
+    assert analytics["average_per_active_day"] == 2
+    assert analytics["busiest_day"] == {"date": "2026-12-01", "count": 3}
+    assert [day["count"] for day in analytics["by_date"]] == [3, 0, 0, 1]
+    assert [t["percentage"] for t in analytics["by_template"]] == [75, 25]
+
+
+def test_analytics_without_submissions(db):
+    analytics = FormService().get_analytics(db)
+
+    assert analytics["active_days"] == 0
+    assert analytics["average_per_active_day"] == 0
+    assert analytics["busiest_day"] is None
+    assert analytics["by_date"] == []
+
+
+def test_every_supported_language_has_stopwords():
+    assert set(_STOPWORDS) == {language.value for language in SupportedLanguage}

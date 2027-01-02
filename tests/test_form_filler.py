@@ -315,6 +315,12 @@ def test_fill_passes_catalan_to_call_model(tmp_path):
     assert prompt.startswith(filler.PROMPT_CA.rstrip())
 
 
+def test_desktop_build_packs_the_prompts():
+    # PyInstaller leaves out what the spec doesn't list, and the English fallback hides that
+    spec = Path(__file__).resolve().parents[1] / "fireform-backend.spec"
+    assert '"app/services/form_filler/prompts"' in spec.read_text(encoding="utf-8")
+
+
 def test_every_supported_language_has_a_prompt_and_preparer_text():
     # Adding a language to SupportedLanguage needs its prompt file and preparer wording
     from app.api.schemas.enums import SupportedLanguage

@@ -176,8 +176,12 @@ def sign_pdf_if_configured(pdf_path: str | Path) -> bool:
     if not meta_file.is_file():
         return False
 
-    meta = json.loads(meta_file.read_text(encoding="utf-8"))
-    if meta.get("mode") != "os" or not meta.get("fingerprint"):
+    try:
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("Ignoring unreadable signing certificate metadata %s: %s", meta_file, exc)
+        return False
+    if not isinstance(meta, dict) or meta.get("mode") != "os" or not meta.get("fingerprint"):
         return False
 
     fingerprint = meta["fingerprint"]

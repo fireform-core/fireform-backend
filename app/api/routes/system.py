@@ -1,4 +1,4 @@
-"""System endpoints: GET /api/v1/health, /schema/incident, /schema/incident/versions.
+"""System endpoints: GET /api/v1/health, /system/info, /schema/incident, /schema/incident/versions.
 
 Health contract: contracts/path/system.yaml + contracts/schemas/system.yaml
 """
@@ -17,8 +17,16 @@ from app.api.schemas.system import (
     ComponentHealth,
     HealthComponents,
     HealthStatus,
+    SystemInfo,
 )
-from app.core.config import APP_VERSION, DATA_DIR, WHISPER_ENABLED, WHISPER_HOST, WHISPER_LOCAL
+from app.core.config import (
+    API_PREFIX,
+    APP_VERSION,
+    DATA_DIR,
+    WHISPER_ENABLED,
+    WHISPER_HOST,
+    WHISPER_LOCAL,
+)
 from app.db.database import engine
 from app.services import llm, whisper_local
 
@@ -121,6 +129,19 @@ def get_health():
     return JSONResponse(
         content=body.model_dump(exclude_none=True),
         status_code=http_status,
+    )
+
+
+@router.get(
+    "/system/info",
+    response_model=SystemInfo,
+    summary="Identify this FireForm server",
+)
+def get_system_info() -> SystemInfo:
+    return SystemInfo(
+        service="fireform",
+        api_version=API_PREFIX.rstrip("/").rsplit("/", 1)[-1],
+        version=APP_VERSION,
     )
 
 

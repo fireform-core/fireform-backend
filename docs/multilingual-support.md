@@ -111,7 +111,7 @@ To introduce a new language (e.g., German `de`):
 3. Add the language to `_PREPARER_TEXT` in `app/services/form_filler/filler.py` (rule 13 plus `name` / `position` labels).
 4. Add its common words to `_STOPWORDS` in `app/services/form.py` (and script tokenization rules if non-Latin), so they don't show up in Common Terms.
 5. If Whisper expects a different ISO code than the canonical locale, add the mapping to `_WHISPER_LANGUAGE_CODES` in `app/services/whisper.py`.
-6. Update `contracts/schemas/enums.yaml` and the `language` descriptions in `contracts/schemas/form-record.yaml`, `contracts/path/forms.yaml`, and `contracts/path/input.yaml`.
+6. Update `contracts/schemas/enums.yaml`, the `language` descriptions in `contracts/schemas/form-record.yaml`, `contracts/path/forms.yaml`, and `contracts/path/input.yaml`, and the supported-language list in `docs/STREAMING_ASR.md`.
 7. Frontend: add `locales/<lang>.ts`, add the code to `SUPPORTED_LANGUAGES`, and update the UI language label and date-locale maps.
 
-`tests/test_form_filler.py::test_every_supported_language_has_a_prompt_and_preparer_text` fails if step 2 or 3 is missing, and `tests/test_form_service.py::test_every_supported_language_has_stopwords` if step 4 is.
+`tests/test_form_filler.py::test_every_supported_language_has_a_prompt_and_preparer_text` fails if step 2 or 3 is missing, `tests/test_form_service.py::test_every_supported_language_has_stopwords` if step 4 is, and `tests/test_form_filler.py::test_supported_language_contract_matches_enum` if `contracts/schemas/enums.yaml` is out of sync (with `test_supported_language_contracts_list_all_languages` checking the remaining contract descriptions and examples).

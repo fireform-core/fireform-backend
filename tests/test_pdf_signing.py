@@ -255,3 +255,16 @@ def test_fill_and_persist_keeps_unsigned_pdf_when_signing_fails(tmp_path, monkey
 
     assert Path(submission.output_pdf_path).is_file()
     assert "digital signing failed: Keychain locked" in getattr(submission, "_signing_warning", "")
+
+
+def test_sign_pdf_if_configured_ignores_corrupt_metadata(tmp_path, monkeypatch):
+    key_file = tmp_path / "llm_secret.key"
+    meta_file = tmp_path / "signing_cert.json"
+    meta_file.write_text("{corrupt", encoding="utf-8")
+    pdf_copy = tmp_path / "sample.pdf"
+    shutil.copy(SAMPLE_PDF, pdf_copy)
+
+    monkeypatch.setattr(config, "LLM_SECRET_KEY_FILE", key_file)
+
+    assert pdf_signer.get_certificate_status()["configured"] is False
+    assert pdf_signer.sign_pdf_if_configured(pdf_copy) is False

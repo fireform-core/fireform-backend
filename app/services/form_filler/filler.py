@@ -234,6 +234,9 @@ def write_pdf(pdf_path, values, out_path):
         for widget in page_widgets(page):
             if widget.field_type == SIGNATURE:
                 continue
+            # Boxes on the ICS forms bring a Helvetica without an encoding. pypdf swaps that one
+            # for é or ñ, and Chrome then shows 12 as ¹². The shared font of the form is fine.
+            widget.annotation.pop("/DR", None)
             value = values.get(widget.field_name, "")
             if widget.field_type == CHECKBOX:
                 value = on_state(widget) if value == "Yes" else "/Off"

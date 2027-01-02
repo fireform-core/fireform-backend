@@ -11,7 +11,7 @@ import pytest
 from sqlmodel import select
 
 from app.api.schemas.enums import InputStatus, InputType
-from app.core.config import API_PREFIX
+from app.core.config import API_PREFIX, BASE_DIR, SEED_TEMPLATE_PDF_PATH
 from app.models import FormSubmission, Input, Template
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -180,6 +180,38 @@ class TestTemplateEndpoints:
         resp = client.post(f"{API_PREFIX}/templates/upload", files=[pdf])
         assert resp.status_code == 400
         assert "too long" in resp.json()["detail"]
+
+    @staticmethod
+    def _encrypted_form(user_password):
+        import io
+        from pypdf import PdfWriter
+        writer = PdfWriter(clone_from=BASE_DIR / SEED_TEMPLATE_PDF_PATH)
+        writer.encrypt(user_password, owner_password="owner")
+        out = io.BytesIO()
+        writer.write(out)
+        return out.getvalue()
+
+    def test_upload_password_protected_pdf_rejected(self, client, tmp_path, monkeypatch):
+        monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
+        resp = client.post(
+            f"{API_PREFIX}/templates/upload",
+            files={"file": ("locked.pdf", self._encrypted_form("secret"), "application/pdf")},
+            data={"directory": str(tmp_path)},
+        )
+        assert resp.status_code == 422
+        assert resp.json()["error_code"] == "PDF_PASSWORD_PROTECTED"
+        assert list(tmp_path.iterdir()) == []
+
+    def test_upload_pdf_that_opens_without_its_password(self, client, tmp_path, monkeypatch):
+        """An owner password only limits printing or editing, so the form still works."""
+        monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
+        resp = client.post(
+            f"{API_PREFIX}/templates/upload",
+            files={"file": ("limited.pdf", self._encrypted_form(""), "application/pdf")},
+            data={"directory": str(tmp_path)},
+        )
+        assert resp.status_code == 200
+        assert "JobTitle" in [f["name"] for f in resp.json()["fields"]]
 
     def test_preview_missing_file(self, client):
         resp = client.get(f"{API_PREFIX}/templates/preview", params={"path": "src/inputs/nonexistent.pdf"})
@@ -363,14 +395,44 @@ class TestFormEndpoints:
         assert call_kwargs["language"] == "ca"
         assert call_kwargs["pdf_path"] == str(pdf_file)
 
-    def test_fill_form_rejects_unsupported_language(self, client, mock_controller, db):
+    @pytest.mark.parametrize(
+        "sent, expected",
+        [
+            ("hi", "hi"),
+            ("zh-Hans", "zh-Hans"),
+            ("zh-hans", "zh-Hans"),
+            ("fr", "fr"),
+            ("pt-BR", "pt-BR"),
+            ("pt-br", "pt-BR"),
+        ],
+    )
+    def test_fill_form_with_additional_languages_and_normalization(
+        self, client, mock_controller, db, tmp_path, monkeypatch, sent, expected
+    ):
+        monkeypatch.setattr("app.core.paths.PROJECT_ROOT", tmp_path)
+        pdf_file = tmp_path / "employee.pdf"
+        pdf_file.write_bytes(b"%PDF-1.4 fake")
+        tpl_id = self._seed_template_at(client, str(pdf_file.relative_to(tmp_path)))
+        input_id = self._seed_input(db)
+
+        resp = client.post(f"{API_PREFIX}/forms/fill", json={
+            "template_id": tpl_id,
+            "input_id": str(input_id),
+            "language": sent,
+        })
+        assert resp.status_code == 200
+        assert mock_controller["mock_fill"].call_args.kwargs["language"] == expected
+
+    @pytest.mark.parametrize("bad_lang", ["xx", "zh", "zh-Hant", "pt", "pt-PT"])
+    def test_fill_form_rejects_unsupported_language(self, client, mock_controller, db, bad_lang):
         input_id = self._seed_input(db)
         resp = client.post(f"{API_PREFIX}/forms/fill", json={
             "template_id": 1,
             "input_id": str(input_id),
-            "language": "xx",
+            "language": bad_lang,
         })
         assert resp.status_code == 422
+        assert resp.json()["error_code"] == "VALIDATION_ERROR"
         mock_controller["mock_fill"].assert_not_called()
 
     def test_fill_form_with_direct_input_text(self, client, mock_controller, db, tmp_path, monkeypatch):
@@ -667,6 +729,55 @@ class TestFormEndpoints:
         assert resp.status_code == 200
         assert resp.json()["text"] == "engine two on scene"
         assert captured["filename"] == "recording.webm"
+
+    @pytest.mark.parametrize(
+        "query_lang, expected_engine_lang",
+        [
+            ("zh-Hans", "zh"),
+            ("zh-hans", "zh"),
+            ("pt-BR", "pt"),
+            ("pt-br", "pt"),
+            ("fr", "fr"),
+            ("auto", None),
+        ],
+    )
+    def test_transcribe_maps_and_forwards_language(self, client, monkeypatch, query_lang, expected_engine_lang):
+        import io
+        from unittest.mock import MagicMock
+
+        fake_response = MagicMock()
+        fake_response.json.return_value = {"text": "ok"}
+        fake_response.raise_for_status.return_value = None
+        captured = {}
+
+        def fake_post(url, params=None, files=None, timeout=None):
+            captured["params"] = params
+            return fake_response
+
+        monkeypatch.setattr("app.services.whisper._whisper_api_mode", "legacy")
+        monkeypatch.setattr("app.services.whisper.requests.post", fake_post)
+
+        audio = ("audio", ("recording.wav", io.BytesIO(b"RIFFfake"), "audio/wav"))
+        resp = client.post(f"{API_PREFIX}/forms/transcribe", params={"language": query_lang}, files=[audio])
+        assert resp.status_code == 200
+        assert captured["params"].get("language") == expected_engine_lang
+
+    @pytest.mark.parametrize("bad_lang", ["zh", "zh-Hant", "pt", "pt-PT", "xx"])
+    def test_transcribe_rejects_unsupported_language(self, client, monkeypatch, bad_lang):
+        import io
+
+        def fake_whisper(*args, **kwargs):
+            raise AssertionError("whisper should not be called")
+
+        monkeypatch.setattr("app.api.routes.forms.call_whisper_asr", fake_whisper)
+
+        audio = ("audio", ("recording.wav", io.BytesIO(b"RIFFfake"), "audio/wav"))
+        resp = client.post(f"{API_PREFIX}/forms/transcribe", params={"language": bad_lang}, files=[audio])
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["error_code"] == "UNSUPPORTED_LANGUAGE"
+        assert "zh-Hans" in body["detail"]["supported_languages"]
+        assert "pt-BR" in body["detail"]["supported_languages"]
 
 
 # ═══════════════════════════════════════════════════════════════════════════

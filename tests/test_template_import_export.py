@@ -408,3 +408,38 @@ class TestTemplateImport:
 
         assert list(target_dir.glob("*.pdf")) == []
         assert db.exec(select(Template).where(Template.name == "Atomic Form")).all() == []
+
+    def test_rejects_encrypted_zip_entry(self, client, patched_paths):
+        archive = bytearray(
+            _build_zip(
+                {
+                    MANIFEST_NAME: _valid_manifest(),
+                    "pdfs/ics209_1.pdf": MINIMAL_PDF,
+                }
+            )
+        )
+        # Mark first entry (manifest.json) encrypted in both local and central headers.
+        archive[6] |= 0x01
+        cd_offset = archive.index(b"PK\x01\x02")
+        archive[cd_offset + 8] |= 0x01
+
+        res = client.post(
+            f"{API_PREFIX}/templates/import",
+            files={"file": ("encrypted.zip", bytes(archive), "application/zip")},
+        )
+        assert res.status_code == 400
+        assert "encrypted" in res.json()["detail"].lower()
+
+
+def test_import_rejects_boolean_bundle_version(client, patched_paths):
+    archive = _build_zip(
+        {
+            MANIFEST_NAME: _valid_manifest(version=True),
+            "pdfs/ics209_1.pdf": MINIMAL_PDF,
+        }
+    )
+    res = client.post(
+        f"{API_PREFIX}/templates/import",
+        files={"file": ("bool_version.zip", archive, "application/zip")},
+    )
+    assert res.status_code == 422

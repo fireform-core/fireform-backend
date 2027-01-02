@@ -100,8 +100,24 @@ def test_fills_in_the_same_second_do_not_share_an_output_file(tmp_path, db):
             "Els bombers van atendre els il·lesos de la col·lisió.",
             {"bombers", "atendre", "il·lesos", "col·lisió"},
         ),
+        (
+            "मुख्य सड़क पर इमारत में आग लगी और दो दमकल गाड़ियाँ घटनास्थल पर पहुँचीं।",
+            {"मुख्य", "सड़क", "इमारत", "लगी", "दमकल", "गाड़ियाँ", "घटनास्थल", "पहुँचीं"},
+        ),
+        (
+            "主街发生建筑火灾，两辆消防车到达现场进行灭火。",
+            {"主街", "建筑火灾", "两辆消防车到达现场", "灭火"},
+        ),
+        (
+            "Les pompiers sont arrivés sur les lieux pour éteindre l'incendie dans le bâtiment.",
+            {"pompiers", "arrivés", "lieux", "éteindre", "incendie", "bâtiment"},
+        ),
+        (
+            "O caminhão dos bombeiros respondeu a um incêndio estrutural na Rua Principal.",
+            {"caminhão", "bombeiros", "respondeu", "incêndio", "estrutural", "rua", "principal"},
+        ),
     ],
-    ids=["en", "es", "ca"],
+    ids=["en", "es", "ca", "hi", "zh-Hans", "fr", "pt-BR"],
 )
 def test_common_terms_in_every_language(db, narrative, terms):
     """Words with accents count, and each language has its own stop words: "van" is

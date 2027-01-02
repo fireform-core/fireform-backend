@@ -113,10 +113,10 @@ class BundleManifest(BaseModel):
             )
         return value
 
-    @field_validator("version")
+    @field_validator("version", mode="before")
     @classmethod
-    def _check_version(cls, value: int) -> int:
-        if value != BUNDLE_VERSION:
+    def _check_version(cls, value: Any) -> int:
+        if isinstance(value, bool) or not isinstance(value, int) or value != BUNDLE_VERSION:
             raise ValueError(
                 f"Unsupported bundle version {value!r}. This server supports version {BUNDLE_VERSION}."
             )
@@ -231,6 +231,12 @@ def parse_template_bundle(
         total_uncompressed = 0
 
         for info in zf.infolist():
+            # Reject encrypted entries
+            if info.flag_bits & 0x1:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Archive contains unsupported encrypted entry: {info.filename!r}",
+                )
             # Reject symlinks
             if stat.S_ISLNK(info.external_attr >> 16):
                 raise HTTPException(
